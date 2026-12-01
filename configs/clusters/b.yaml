@@ -1,0 +1,60 @@
+name: B
+description: "Large busy cluster (Paper §2.1, Fig. 6c ~0.17 batch busyness, ~6x scheduler saturation)."
+reference_machines: 1000
+cpus_per_machine: 16.0
+mem_per_machine: 64.0
+prefill_service_share: 0.72
+
+batch:
+  mean_interarrival: 1.33          # 0.75 jobs/s per 1k machines -> busyness ~0.17 at default t_job=0.1, t_task=0.005
+  tasks_per_job:
+    kind: pareto
+    scale: 8.0
+    shape: 1.48
+    min_value: 1.0
+    max_value: 1200.0              # E[tasks] ~25
+  duration:
+    kind: lognormal
+    median: 85.0
+    sigma: 1.15
+    min_value: 1.0
+    max_value: 86400.0             # E[duration] ~165 s
+  cpu_per_task:
+    kind: lognormal
+    median: 0.7
+    sigma: 0.55
+    min_value: 0.125
+    max_value: 16.0
+  mem_per_task:
+    kind: lognormal
+    median: 2.8
+    sigma: 0.55
+    min_value: 0.5
+    max_value: 64.0
+
+service:
+  mean_interarrival: 500.0         # 0.002 jobs/s (~99.7% of jobs are batch)
+  tasks_per_job:
+    kind: lognormal
+    median: 6.0
+    sigma: 0.7
+    min_value: 1.0
+    max_value: 200.0               # E[tasks] ~8
+  duration:
+    kind: lognormal
+    median: 70000.0
+    sigma: 1.55
+    min_value: 60.0
+    max_value: 2592000.0
+  cpu_per_task:
+    kind: lognormal
+    median: 1.75
+    sigma: 0.5
+    min_value: 0.5
+    max_value: 16.0
+  mem_per_task:
+    kind: lognormal
+    median: 7.0
+    sigma: 0.5
+    min_value: 1.0
+    max_value: 64.0

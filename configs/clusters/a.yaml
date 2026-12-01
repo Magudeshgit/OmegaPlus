@@ -1,0 +1,60 @@
+name: A
+description: "Medium-sized, fairly busy cluster (Paper §2.1, Fig. 6c ~0.03 batch busyness, ~2.5x saturation)."
+reference_machines: 1000
+cpus_per_machine: 16.0
+mem_per_machine: 64.0
+prefill_service_share: 0.70
+
+batch:
+  mean_interarrival: 10.0          # 0.10 jobs/s per 1k machines -> busyness ~0.03 at default t_job=0.1, t_task=0.005
+  tasks_per_job:
+    kind: pareto
+    scale: 12.0
+    shape: 1.43
+    min_value: 1.0
+    max_value: 1500.0              # E[tasks] ~40
+  duration:
+    kind: lognormal
+    median: 320.0
+    sigma: 1.1
+    min_value: 1.0
+    max_value: 86400.0             # E[duration] ~585 s
+  cpu_per_task:
+    kind: lognormal
+    median: 1.0
+    sigma: 0.6
+    min_value: 0.25
+    max_value: 16.0
+  mem_per_task:
+    kind: lognormal
+    median: 4.0
+    sigma: 0.6
+    min_value: 0.5
+    max_value: 64.0
+
+service:
+  mean_interarrival: 800.0         # 0.00125 jobs/s (~98.8% of jobs are batch)
+  tasks_per_job:
+    kind: lognormal
+    median: 6.0
+    sigma: 0.75
+    min_value: 1.0
+    max_value: 200.0               # E[tasks] ~8
+  duration:
+    kind: lognormal
+    median: 90000.0
+    sigma: 1.6
+    min_value: 60.0
+    max_value: 2592000.0           # long-lived services (up to 30 days)
+  cpu_per_task:
+    kind: lognormal
+    median: 1.8
+    sigma: 0.5
+    min_value: 0.5
+    max_value: 16.0
+  mem_per_task:
+    kind: lognormal
+    median: 7.2
+    sigma: 0.5
+    min_value: 1.0
+    max_value: 64.0

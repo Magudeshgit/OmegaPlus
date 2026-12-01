@@ -1,0 +1,60 @@
+name: C
+description: "Public-trace-matching cluster (Paper §2.1, Fig. 6c ~0.12-0.15 batch busyness, ~9.5x saturation)."
+reference_machines: 1000
+cpus_per_machine: 16.0
+mem_per_machine: 64.0
+prefill_service_share: 0.75
+
+batch:
+  mean_interarrival: 1.56          # 0.64 jobs/s per 1k machines -> busyness ~0.115 at 1x, saturates near ~9.5x
+  tasks_per_job:
+    kind: pareto
+    scale: 5.5
+    shape: 1.52
+    min_value: 1.0
+    max_value: 1000.0              # E[tasks] ~16
+  duration:
+    kind: lognormal
+    median: 105.0
+    sigma: 1.15
+    min_value: 1.0
+    max_value: 86400.0             # E[duration] ~200 s
+  cpu_per_task:
+    kind: lognormal
+    median: 0.55
+    sigma: 0.5
+    min_value: 0.125
+    max_value: 16.0
+  mem_per_task:
+    kind: lognormal
+    median: 2.2
+    sigma: 0.5
+    min_value: 0.5
+    max_value: 64.0
+
+service:
+  mean_interarrival: 667.0         # 0.0015 jobs/s (~99.8% of jobs are batch)
+  tasks_per_job:
+    kind: lognormal
+    median: 6.0
+    sigma: 0.7
+    min_value: 1.0
+    max_value: 200.0               # E[tasks] ~8
+  duration:
+    kind: lognormal
+    median: 65000.0
+    sigma: 1.55
+    min_value: 60.0
+    max_value: 2592000.0
+  cpu_per_task:
+    kind: lognormal
+    median: 1.6
+    sigma: 0.5
+    min_value: 0.5
+    max_value: 16.0
+  mem_per_task:
+    kind: lognormal
+    median: 6.4
+    sigma: 0.5
+    min_value: 1.0
+    max_value: 64.0

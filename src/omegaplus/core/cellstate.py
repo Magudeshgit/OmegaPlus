@@ -168,6 +168,8 @@ class CellState:
         rejected: list[RejectedClaimInfo] = []
         pre_commit_seq: dict[int, int] = {}
         saved_lct: dict[int, float] = {}
+        saved_free_cpu: dict[int, float] = {}
+        saved_free_mem: dict[int, float] = {}
         changed_machines: set[int] = set()
         rejected_machines: set[int] = set()
 
@@ -176,6 +178,8 @@ class CellState:
             if m not in pre_commit_seq:
                 pre_commit_seq[m] = int(self.seq[m])
                 saved_lct[m] = float(self.last_change_time[m])
+                saved_free_cpu[m] = float(self.free_cpu[m])
+                saved_free_mem[m] = float(self.free_mem[m])
 
             cap_ok = bool(
                 self.free_cpu[m] >= claim.cpu and self.free_mem[m] >= claim.mem
@@ -204,12 +208,10 @@ class CellState:
                 rejected_machines.add(m)
 
         if txn_mode is TxnMode.GANG and rejected and accepted:
-            for claim in reversed(accepted):
-                m = claim.machine
-                self.free_cpu[m] += claim.cpu
-                self.free_mem[m] += claim.mem
-                self.change_counter -= 1
+            self.change_counter -= len(accepted)
             for m, orig_seq in pre_commit_seq.items():
+                self.free_cpu[m] = saved_free_cpu[m]
+                self.free_mem[m] = saved_free_mem[m]
                 self.seq[m] = orig_seq
                 self.last_change_time[m] = saved_lct[m]
             rejected_machines.update(changed_machines)

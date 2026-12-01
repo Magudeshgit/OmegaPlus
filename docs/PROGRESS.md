@@ -17,3 +17,11 @@
 - **Assumptions updated:** `A12` (`demo` `bucket_seconds` 900–1800 s).
 - **Open issues:** Windows App Control blocks `.venv\Scripts\*.exe` pip shims; use `python -m pytest` / `python -m omegaplus`.
 - **Next step:** M2 — Monolithic baselines (single-path, multi-path), `WorkloadSource`, `SyntheticWorkload`, `CsvTraceWorkload`, clusters A/B/C.
+
+## 2026-12-01 — M2: Monolithic Baselines & Workload Layer (Gate 1b)
+- **Done:** Implemented `MonolithicScheduler` (`single_path`/`multi_path`, zero-conflict assertion), `prefill_cell_state`, `schedule_job_arrivals` (`job_id % N`), `WorkloadSource` protocol, `DistributionSpec` (`exponential`/`lognormal`/`pareto`/`empirical_cdf`), `SyntheticWorkload`, `CsvTraceWorkload` + `validate_workload_file`, `configs/clusters/{a,b,c}.yaml`, and `data/samples/example_jobs.{csv,yaml}`. Also fixed bit-exact `free_*` restoration on `CellState` gang rollback.
+- **Tests:** `python -m pytest -v` -> all 24 M0–M2 tests green (`test_monolithic.py`, `test_workload.py`, plus all M0/M1 unit & Hypothesis tests).
+- **Workload stats (7d, `N=1k`, seed 42):** Batch job share `98.7%–99.8%` (`>80%`); Service CPU-s share `67.4%` (A), `71.6%` (B), `76.0%` (C) (`55–80%`); recorded in `CALIBRATION.md`.
+- **Assumptions added:** None beyond `A01–A26`.
+- **Open issues:** None (awaiting Gate 1b review before M3).
+- **Next step:** M3 — metric buckets, `wasted_work.py` / `aggregate.py`, parallel runner, `manifest.json`, `api.run_experiment`, CLI, static HTML report.
