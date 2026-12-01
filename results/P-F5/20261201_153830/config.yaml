@@ -1,0 +1,52 @@
+id: P-F5
+title: "Paper Fig. 5 \u2014 Mean job wait time vs service decision overhead"
+description: Sweeps t_job(service) across [0.01s, 100s] for Omega (panel c) across
+  clusters A, B, and C with 30s SLO reference.
+profile:
+  name: demo
+  machines: 1000
+  warmup_seconds: 3600.0
+  measured_seconds: 10800.0
+  bucket_seconds: 900.0
+  seeds: 3
+  sweep_points: 9
+  description: Fast development and viva demo profile (N=1,000, 1h warmup + 3h measured,
+    12 buckets).
+clusters:
+- a
+- b
+- c
+n_batch_schedulers: 1
+n_service_schedulers: 1
+batch_lambda_scale: 1.0
+service_lambda_scale: 1.0
+t_job_batch: 0.1
+t_task_batch: 0.005
+t_job_service: 0.1
+t_task_service: 0.005
+sweep_param: t_job_service
+sweep_values:
+- 0.01
+- 0.03
+- 0.1
+- 0.3
+- 1.0
+- 3.0
+- 10.0
+- 30.0
+- 100.0
+arms:
+- name: omega
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  gossip_enabled: false
+seeds: 1
+base_seed: 42
+n_jobs: 4
+out_dir: results
+per_job: false
+debug: false
+initial_util: 0.6
+workload_csv: null
+workload_map: null

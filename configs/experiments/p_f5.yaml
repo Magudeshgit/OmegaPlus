@@ -1,0 +1,11 @@
+id: P-F5
+title: "Paper Fig. 5 — Mean job wait time vs t_job(service)"
+clusters: ["a", "b", "c"]
+n_batch_schedulers: 1
+n_service_schedulers: 1
+sweep_param: t_job_service
+sweep_values: [0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0]
+arms:
+  - name: omega
+    scheduler_type: omega
+seeds: 3

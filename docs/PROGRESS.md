@@ -25,3 +25,10 @@
 - **Assumptions added:** None beyond `A01–A26`.
 - **Open issues:** None (awaiting Gate 1b review before M3).
 - **Next step:** M3 — metric buckets, `wasted_work.py` / `aggregate.py`, parallel runner, `manifest.json`, `api.run_experiment`, CLI, static HTML report.
+
+## 2026-12-01 — M3: Metrics, Runner, API, CLI & Reporting (Gate 1c)
+- **Done:** Implemented `wasted_work.py`, `aggregate.py` (median ± MAD, buckets), `configs/profiles/{demo,full}.yaml`, `experiments/{registry,paper,project,runner}.py` (`ProcessPoolExecutor`, `manifest.json`, `progress.json`, `cancel.flag`), `plots/{style,paper,report}.py` (pure PNG 150dpi + PDF + `report/index.html`), `api.py`, and full §12 `cli.py`. Replaced `pandas` CSV I/O with stdlib `csv` + `numpy` (avoiding Windows App Control block on `pandas._libs.tslibs.conversion`).
+- **Tests:** `python -m pytest -v` -> **28 passed in 59.99s** (`test_api.py`, `test_metrics_and_runner.py`, plus all M0–M2 tests).
+- **Gate 1c smoke (`P-F5 --profile demo --seeds 1 --jobs 4`):** `27/27` points completed in `56.80 s` (`results/P-F5/20261201_153830/`), figures + `summary.csv` + `buckets.csv` + `manifest.json` + `report/index.html` generated.
+- **Open issues:** None (awaiting Gate 1c review before M4).
+- **Next step:** M4 — Tier A paper experiments (`P-F2`–`P-F4`, `P-F6`, `P-F8`, `P-F9`, `P-F12`–`P-F14`), `G0b(i)` control, calibration, `PHASE1_REPORT.md` (Gate 2 hard stop).
