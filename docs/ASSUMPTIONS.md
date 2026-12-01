@@ -15,7 +15,7 @@ Statuses: `PAPER`, `SCALA-REF` (cite reference file), `ASSUMPTION`, `DEVIATION`,
 | A09 | Machines & placement | PAPER Table 2 | Homogeneous machines; randomized first-fit (`CoreClusterSimulation.scala:485-549`); constraints ignored |
 | A10 | Workload split | PAPER §2.1 | Batch vs service: >80% jobs batch; 55–80% resource-seconds service; service runs longer with fewer tasks |
 | A11 | Simulated duration | DEVIATION | Paper: 7 simulated days (1 day Mesos; `Simulation.scala:220`); ours: shorter `demo`/`full` profiles per `docs/BENCH.md` |
-| A12 | Metric buckets | DEVIATION | Paper: daily medians + MAD; ours: `bucket_seconds` (default `3600.0 s`) |
+| A12 | Metric buckets | DEVIATION | Paper: daily medians + MAD; ours: `bucket_seconds` (`900–1800 s`, default `900 s` for `demo` => `>= 6` buckets; `3600 s` for `full`) |
 | A13 | Machine capacity | ASSUMPTION | Fallback `16 cores / 64 GB` per PLAN §5 (Scala `Workloads.scala:41-43` uses fabricated example `4 cores / 16 GB`; no real A/B/C configs in repo) |
 | A14 | Fits-nowhere retry behaviour | SCALA-REF | When 0 tasks fit on local view, submit no transaction, credit `t_decision` to `capacity_work` (§9.1), and backoff `1.0 s` before re-enqueue (`OmegaSimulation.scala:250-281`) |
 | A15 | Partial/conflict retry queue | PLAN §7.3 | Requeue at front of scheduler queue when unplaced tasks remain after commit (`OmegaSimulation.scala:279` uses 1 s delay + back enqueue; PLAN §7.3 front requeue used for partial commits) |

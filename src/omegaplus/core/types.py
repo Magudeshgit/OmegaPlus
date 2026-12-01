@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import IntEnum, StrEnum
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -68,6 +71,29 @@ class SyncMode(StrEnum):
     PERIODIC = "periodic"
 
 
+class JobKind(StrEnum):
+    """Workload job category."""
+
+    BATCH = "batch"
+    SERVICE = "service"
+
+
+class AttemptTrigger(StrEnum):
+    """Why a scheduling attempt was initiated (for PLAN §9.1 t_job bucketing)."""
+
+    FIRST = "first"
+    AFTER_CONFLICT = "after_conflict"
+    AFTER_NOFIT = "after_nofit"
+    AFTER_ABORT = "after_abort"
+
+
+class ClaimStatus(StrEnum):
+    """Tentative claim lifecycle state inside a scheduler attempt (PLAN §7.2)."""
+
+    ACTIVE = "ACTIVE"
+    REPLACED = "REPLACED"
+
+
 class OutcomeLabel(StrEnum):
     """Per-job scheduling outcome label (orthogonal to work buckets; PLAN §9.1)."""
 
@@ -86,8 +112,12 @@ class ConflictKnowledgeLabel(StrEnum):
 
 
 class BenchConfig(BaseModel):
-    """Configuration for the M0 micro-benchmark (`omegaplus bench`)."""
+    """Configuration for the M0/Gate 0 micro-benchmark (`omegaplus bench`)."""
 
+    mode: Literal["light", "loaded", "both"] = Field(
+        default="both",
+        description="Benchmark regime: light baseline, loaded (~60% prefill + 3x batch), or both.",
+    )
     machine_counts: list[int] = Field(
         default_factory=lambda: [1000, 5000, 12500],
         min_length=1,
@@ -113,15 +143,36 @@ class BenchConfig(BaseModel):
         gt=0.0,
         description="RAM GB capacity per machine (PLAN §5 fallback).",
     )
+    task_cpu: float = Field(
+        default=1.0,
+        gt=0.0,
+        description="CPU cores per placeholder task.",
+    )
+    task_mem: float = Field(
+        default=4.0,
+        gt=0.0,
+        description="RAM GB per placeholder task.",
+    )
     base_jobs_per_sec_per_1k: float = Field(
         default=2.0,
         gt=0.0,
-        description="Placeholder arrival rate (jobs/s) per 1,000 machines.",
+        description="Baseline (1x) arrival rate (jobs/s) per 1,000 machines.",
+    )
+    loaded_prefill_util: float = Field(
+        default=0.60,
+        ge=0.0,
+        lt=1.0,
+        description="Target initial CPU utilization for loaded benchmark mode.",
+    )
+    loaded_batch_scale: float = Field(
+        default=3.0,
+        gt=0.0,
+        description="Arrival rate multiplier for loaded benchmark mode.",
     )
     avg_tasks_per_job: int = Field(
         default=8,
         ge=1,
-        description="Fixed task count per placeholder benchmark job.",
+        description="Task count per placeholder benchmark job.",
     )
     task_duration: float = Field(
         default=30.0,
@@ -141,9 +192,16 @@ class BenchConfig(BaseModel):
 
 
 class BenchPointResult(BaseModel):
-    """Benchmark measurement for one cluster size N."""
+    """Benchmark measurement for one regime and cluster size N."""
 
+    mode: Literal["light", "loaded"]
     machines: int
+    cpus_per_machine: float
+    mem_per_machine: float
+    task_cpu: float
+    task_mem: float
+    initial_util: float
+    load_scale: float
     sim_seconds: float
     wall_seconds: float
     events_processed: int
@@ -151,6 +209,7 @@ class BenchPointResult(BaseModel):
     sim_sec_per_wall_sec: float
     jobs_completed: int
     tasks_placed: int
+    conflicts: int
 
 
 class BenchReport(BaseModel):

@@ -26,5 +26,10 @@ CLI (cli.py) ──▶ API (api.py) ──▶ Runner / Experiments (experiments/
              CellState + OCC (core/)      Schedulers + Gossip (schedulers/, gossip/)
 ```
 
-## 3. Interface Freeze Log
-*Interfaces will be frozen at Gate 1a (M1) per PLAN §6.*
+## 3. Interface Freeze Log (Gate 1a, PLAN §6)
+Frozen interfaces starting at Gate 1a (any later change requires an entry here):
+- **`JobSpec` & `WorkloadSource` (M2 implements protocol):** `JobSpec(job_id, kind, submit_time, n_tasks, cpu, mem, duration)` in `omegaplus.schedulers.base` (re-exported by `workload/base.py`); `WorkloadSource` protocol (`name`, `initial_tasks(cell_capacity, target_util, rng)`, `jobs(t_start, t_end, rng)`, `describe()`).
+- **Config & API surface (`api.py`):** Pydantic v2 models (`BenchConfig`, `BenchReport`, plus M2/M3 `SchedulerConfig` / `ExperimentConfig` inheriting §13 hooks); `api.run_benchmark(...)`, `api.run_experiment(config, *, on_progress=None, cancel_flag_path=None)`, `api.list_experiments()`.
+- **Core OCC & Engine contracts:** `EventEngine` (§7.0 priority + `(source_id, per_source_counter)` + lazy `token` cancellation), `RNGManager` (`SeedSequence` 6-tuple), `CellState` (`snapshot`, `apply_claims`, `release`, `ChangeNotice`, `StateHint`), `LocalView`, `TentativeAllocation`.
+- **Results folder layout (PLAN §11.1):** `results/<experiment_id>/<run_id>/{config.yaml,manifest.json,progress.json,data/,figures/,report/}`.
+- **Windows multiprocessing (`spawn`):** CLI and `__main__.py` guard entrypoints with `if __name__ == "__main__": multiprocessing.freeze_support()`; `ProcessPoolExecutor` workers (M3) must pass picklable top-level functions and set `OMP_NUM_THREADS=1`.

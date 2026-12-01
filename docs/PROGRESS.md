@@ -9,3 +9,11 @@
 - **Assumptions added:** `A01`–`A26` (ledger seeded from §5 + Scala findings + user refinements).
 - **Open issues:** None (awaiting Gate 0 review before M1).
 - **Next step:** M1 — `CellState`, `LocalView`, OCC validation (`fine`/`coarse` × `incremental`/`gang`), `OmegaScheduler`, and M1 tests.
+
+## 2026-12-01 — M1: Omega Core & Gate 0 Conditions (Gate 1a)
+- **Done:** Added `loaded` bench mode (`60%` util + `3x` batch, `16c/64GB`, `1c/4GB`) + Windows `spawn` guards; implemented `CellState`, `LocalView`, `TentativeAllocation`, `randomized_first_fit`, `OmegaScheduler`, `MetricsCollector`; recorded `cProfile` & Gate 1a freeze in `BENCH.md` / `DESIGN.md`.
+- **Tests:** `python -m pytest -v` -> all M0+M1 unit & Hypothesis property tests green (after fix to spurious-coarse test expectation).
+- **Loaded speeds (`N={1k,5k,12.5k}`):** `969.7` / `173.7` / `63.1` sim_s/wall_s (`demo` `bucket_seconds=900` => 12 buckets; ~40–50 min suite at 4.5× parallel).
+- **Assumptions updated:** `A12` (`demo` `bucket_seconds` 900–1800 s).
+- **Open issues:** Windows App Control blocks `.venv\Scripts\*.exe` pip shims; use `python -m pytest` / `python -m omegaplus`.
+- **Next step:** M2 — Monolithic baselines (single-path, multi-path), `WorkloadSource`, `SyntheticWorkload`, `CsvTraceWorkload`, clusters A/B/C.

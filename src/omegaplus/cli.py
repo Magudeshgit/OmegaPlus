@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import multiprocessing
 import os
 import sys
 from typing import Sequence
@@ -29,7 +30,13 @@ def _build_parser() -> argparse.ArgumentParser:
 
     bench_p = subparsers.add_parser(
         "bench",
-        help="Run M0 micro-benchmark across machine counts",
+        help="Run M0/Gate 0 micro-benchmark across machine counts and load modes",
+    )
+    bench_p.add_argument(
+        "--mode",
+        choices=["light", "loaded", "both"],
+        default="both",
+        help="Benchmark mode: light, loaded (~60%% prefill + 3x batch load), or both",
     )
     bench_p.add_argument(
         "--machines",
@@ -60,6 +67,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _cmd_bench(args: argparse.Namespace) -> int:
     config = BenchConfig(
+        mode=args.mode,
         machine_counts=args.machines,
         sim_seconds=args.sim_seconds,
         master_seed=args.seed,
@@ -70,15 +78,21 @@ def _cmd_bench(args: argparse.Namespace) -> int:
         return 0
 
     logger.info(
-        "OmegaPlus M0 Benchmark (Python %s, NumPy %s, seed=%d)",
+        "OmegaPlus Benchmark (Python %s, NumPy %s, seed=%d, machine=%.0fc/%.0fGB, task=%.1fc/%.1fGB)",
         report.python_version,
         report.numpy_version,
         report.master_seed,
+        config.cpus_per_machine,
+        config.mem_per_machine,
+        config.task_cpu,
+        config.task_mem,
     )
     logger.info(
-        "%-8s  %-9s  %-8s  %-10s  %-12s  %-14s  %-8s",
+        "%-7s  %-8s  %-6s  %-5s  %-8s  %-10s  %-11s  %-14s  %-8s",
+        "Mode",
         "Machines",
-        "SimSec",
+        "InitU",
+        "Scale",
         "WallSec",
         "Events",
         "Events/s",
@@ -87,9 +101,11 @@ def _cmd_bench(args: argparse.Namespace) -> int:
     )
     for row in report.results:
         logger.info(
-            "%-8d  %-9.1f  %-8.3f  %-10d  %-12.1f  %-14.1f  %-8d",
+            "%-7s  %-8d  %-6.2f  %-5.1f  %-8.3f  %-10d  %-11.1f  %-14.1f  %-8d",
+            row.mode,
             row.machines,
-            row.sim_seconds,
+            row.initial_util,
+            row.load_scale,
             row.wall_seconds,
             row.events_processed,
             row.events_per_sec,
@@ -120,4 +136,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # Windows spawn safety guard for frozen/CLI multiprocessing entrypoints.
+    multiprocessing.freeze_support()
     sys.exit(main())
