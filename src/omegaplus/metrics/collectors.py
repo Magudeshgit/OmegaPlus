@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from omegaplus.core.types import AttemptTrigger, JobKind, OutcomeLabel
+from omegaplus.core.types import AttemptTrigger, ConflictKnowledgeLabel, JobKind, OutcomeLabel
 
 
 @dataclass(slots=True)
@@ -69,6 +69,10 @@ class MetricsCollector:
         self.jobs: dict[int, JobRecord] = {}
         self.attempts: list[AttemptRecord] = []
         self.scheduler_busy_time: dict[int, float] = {}
+        self.conflict_knowledge: dict[ConflictKnowledgeLabel, int] = {
+            lbl: 0 for lbl in ConflictKnowledgeLabel
+        }
+        self.infeasible_claims_detected: int = 0
 
     def register_job(
         self,

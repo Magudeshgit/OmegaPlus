@@ -39,3 +39,10 @@
 - **Calibration summary:** `G0b(i)` `conflict_waste=0, reaction_waste=0`; `P-F5/F6` zero HOL blocking; `P-F8` saturation A `~3–4×`, B `~4–5×`, C `~6–8×`; `P-F9` `1→32` `cf` `0→0.82` & `busy` `0.40→0.045`; `P-F14` coarse > fine.
 - **Open issues:** `P-F9` `demo` `10×` (`batch_16/32`) took `~5.6h`; high-conflict Phase 2 runs (`G1`–`G6`) should target `3×–4×` on B or `N_batch >= 4`.
 - **Next step:** **Gate 2 HARD STOP** — awaiting human review before M5 (Gossip layer).
+
+## 2026-12-02 — M5: Gossip Layer & Reaction Policies (Gate 3a)
+- **Done:** Implemented `gossip/{topology,messages,network,policies,protocol}.py` (`GossipConfig`, `Delta`, `Probe`, coalescing `GossipOutbox`, `GossipNetwork`, `no_reaction`/`repair`/`abort_restart` policies, sampled-delta lifecycle, `random_regular`/`ring`/`complete` connected topologies); wired Gossip & conflict-knowledge labels (§9.4) into `OmegaScheduler`, `MetricsCollector`, `ArmConfig` (rejecting `coarse`/`gang`), and `runner.py`.
+- **Tests:** `python -m pytest -v` -> **44 passed in 145.84s** (`test_s3_equivalence.py` 4/4 for disabled/`fanout=0`/`loss=1.0`, `test_gossip_properties.py` 1/1, `test_gossip.py` 6/6 covering flood, SpyCellState, release-path, `StateHint`, probes, hand-computed `no_reaction`/`repair`/`abort_restart`).
+- **Smoke:** Short `G1_smoke` (`N=200`, `4` batch + `1` service, `0.98 s`) ran `omega` vs `omegaplus_repair` (`1,894` gossip msgs).
+- **Open issues:** None (awaiting Gate 3a review before M6).
+- **Next step:** M6 — Must-have project experiments (`G0`, `G0b`, `G1`–`G6`), project plotters, `PHASE2_REPORT.md` (Gate 3b).

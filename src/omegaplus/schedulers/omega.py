@@ -1,9 +1,10 @@
-"""Omega shared-state optimistic scheduler implementation (PLAN §7.2–7.3)."""
+"""Omega shared-state optimistic scheduler with optional Phase 2 Gossip hooks (PLAN §7.2–7.6)."""
 
 from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -13,15 +14,22 @@ from omegaplus.core.rng import RNGManager
 from omegaplus.core.transaction import TentativeAllocation, randomized_first_fit
 from omegaplus.core.types import (
     AttemptTrigger,
+    ConflictKnowledgeLabel,
     ConflictMode,
     EventKind,
     JobKind,
     OpType,
     OutcomeLabel,
+    SyncMode,
     TxnMode,
 )
+from omegaplus.gossip.policies import apply_reaction_policy
 from omegaplus.metrics.collectors import MetricsCollector
 from omegaplus.schedulers.base import JobSpec, JobState
+
+if TYPE_CHECKING:
+    from omegaplus.gossip.messages import Delta, GossipConfig
+    from omegaplus.gossip.protocol import GossipProtocol
 
 
 @dataclass(slots=True)
@@ -32,6 +40,7 @@ class ActiveAttempt:
     token: int
     trigger: AttemptTrigger
     start_time: float
+    commit_time: float
     t_job: float
     t_task: float
     tasks_at_start: int
@@ -40,6 +49,7 @@ class ActiveAttempt:
     txn_base: np.ndarray
     n_replaced: int = 0
     repair_extra: float = 0.0
+    repair_sub_index: int = 0
 
 
 class OmegaScheduler:
@@ -62,7 +72,16 @@ class OmegaScheduler:
         nofit_backoff: float = 1.0,
         source_id: int | None = None,
         release_source_id: int = 0,
+        gossip: GossipProtocol | None = None,
+        gossip_config: GossipConfig | None = None,
     ) -> None:
+        if gossip_config is not None and gossip_config.enabled:
+            if conflict_mode is not ConflictMode.FINE or txn_mode is not TxnMode.INCREMENTAL:
+                raise ValueError(
+                    "OmegaPlus (gossip.enabled=True) requires conflict_mode=fine and "
+                    f"txn_mode=incremental, got ({conflict_mode.value}, {txn_mode.value})"
+                )
+
         self.scheduler_id = scheduler_id
         self.name = name
         self.engine = engine
@@ -77,6 +96,9 @@ class OmegaScheduler:
         self.nofit_backoff = nofit_backoff
         self.source_id = source_id if source_id is not None else scheduler_id + 1
         self.release_source_id = release_source_id
+        self.gossip = gossip
+        self.gossip_config = gossip_config
+        self._periodic_sync_started = False
 
         self.pending_queue: deque[JobState] = deque()
         self.busy: bool = False
@@ -84,15 +106,49 @@ class OmegaScheduler:
         self.txn_base: np.ndarray | None = None
         self.active_attempt: ActiveAttempt | None = None
 
+        if self.gossip is not None and self.gossip.config.enabled:
+            self.gossip.register_receiver(self)
+
     def sync_view(self, now: float) -> LocalView:
         """Refresh private `view` from authoritative master `CellState`."""
         self.view = self.cell.snapshot(now)
+        if self.gossip is not None and self.gossip.config.enabled:
+            self.gossip.authoritative_syncs += 1
         return self.view
+
+    def _maybe_start_periodic_sync(self) -> None:
+        if (
+            self._periodic_sync_started
+            or self.gossip_config is None
+            or not self.gossip_config.enabled
+            or self.gossip_config.sync_mode is not SyncMode.PERIODIC
+        ):
+            return
+        self._periodic_sync_started = True
+        self.engine.schedule(
+            self.gossip_config.periodic_sync_interval,
+            EventKind.SYNC_PERIODIC,
+            30_000 + self.scheduler_id,
+            self._on_periodic_sync,
+            None,
+        )
+
+    def _on_periodic_sync(self, _: None) -> None:
+        assert self.gossip_config is not None
+        self.sync_view(self.engine.now)
+        self.engine.schedule(
+            self.gossip_config.periodic_sync_interval,
+            EventKind.SYNC_PERIODIC,
+            30_000 + self.scheduler_id,
+            self._on_periodic_sync,
+            None,
+        )
 
     def submit_job(self, spec: JobSpec) -> None:
         """Accept a newly arrived job into this scheduler's FIFO queue."""
         if spec.n_tasks <= 0:
             raise ValueError(f"Job {spec.job_id} must have n_tasks > 0, got {spec.n_tasks}")
+        self._maybe_start_periodic_sync()
         self.collector.register_job(
             job_id=spec.job_id,
             kind=spec.kind,
@@ -123,7 +179,17 @@ class OmegaScheduler:
 
         job_state.attempts += 1
         trigger = job_state.next_trigger
-        view = self.sync_view(now)
+
+        sync_periodic = (
+            self.gossip_config is not None
+            and self.gossip_config.enabled
+            and self.gossip_config.sync_mode is SyncMode.PERIODIC
+        )
+        if not sync_periodic or self.view is None:
+            view = self.sync_view(now)
+        else:
+            view = self.view
+
         txn_base = view.seq.copy()
         self.txn_base = txn_base
 
@@ -157,6 +223,7 @@ class OmegaScheduler:
             token=token,
             trigger=trigger,
             start_time=now,
+            commit_time=now + decision_time,
             t_job=t_job,
             t_task=t_task,
             tasks_at_start=tasks_at_start,
@@ -196,6 +263,87 @@ class OmegaScheduler:
             else:
                 ages.append(0.0)
         return base_lag, view_lag, float(sum(ages) / len(ages)), float(max(ages))
+
+    def on_gossip_deltas(self, deltas: tuple[Delta, ...], now: float) -> int:
+        """Apply incoming Gossip deltas to `view` ONLY and run reaction policy if busy."""
+        if self.gossip is None or not self.gossip.config.enabled:
+            return 0
+        if self.view is None:
+            self.sync_view(now)
+        view = self.view
+        assert view is not None
+
+        newly_applied: list[Delta] = []
+        touched: set[int] = set()
+        for d in deltas:
+            applied = view.update_from_delta(d.machine, d.seq, d.free_cpu, d.free_mem, now)
+            self.gossip.record_sample_delivery(d.sample_id, self.scheduler_id, now, applied)
+            if applied:
+                newly_applied.append(d)
+                touched.add(d.machine)
+
+        if not newly_applied:
+            return 0
+
+        self.gossip.forward_from_receiver(self.scheduler_id, newly_applied, now)
+
+        extra_delay = 0.0
+        if self.gossip.config.apply_cost_per_delta > 0.0 and self.busy and self.active_attempt is not None:
+            apply_cost = len(newly_applied) * self.gossip.config.apply_cost_per_delta
+            self.active_attempt.repair_extra += apply_cost
+            extra_delay += apply_cost
+
+        if self.busy and self.active_attempt is not None and touched:
+            attempt = self.active_attempt
+            spec = attempt.job_state.spec
+            rec = self.collector.jobs[spec.job_id]
+            outcome = apply_reaction_policy(
+                policy=self.gossip.config.conflict_policy,
+                scheduler_id=self.scheduler_id,
+                attempt=attempt,
+                view=view,
+                touched_machines=touched,
+                rng_mgr=self.rng_mgr,
+                repair_alpha=self.gossip.config.repair_alpha,
+                aborts_so_far=rec.aborts,
+                max_aborts_per_job=self.gossip.config.max_aborts_per_job,
+            )
+            if outcome.infeasible_count > 0:
+                self.collector.infeasible_claims_detected += outcome.infeasible_count
+            if outcome.extra_commit_delay > 0.0:
+                rec.repairs += 1
+                extra_delay += outcome.extra_commit_delay
+            if outcome.aborted:
+                self.engine.cancel_token(attempt.token)
+                elapsed = max(0.0, now - attempt.start_time) + extra_delay
+                self.collector.record_aborted_attempt(
+                    job_id=spec.job_id,
+                    scheduler_id=self.scheduler_id,
+                    elapsed_busy_time=elapsed,
+                )
+                self.busy = False
+                self.active_attempt = None
+                attempt.job_state.next_trigger = AttemptTrigger.AFTER_ABORT
+                self.pending_queue.appendleft(attempt.job_state)
+                self._try_start_next()
+                return len(newly_applied)
+
+        if extra_delay > 0.0 and self.busy and self.active_attempt is not None:
+            attempt = self.active_attempt
+            self.engine.cancel_token(attempt.token)
+            new_tok = self.engine.allocate_token()
+            attempt.token = new_tok
+            attempt.commit_time += extra_delay
+            self.engine.schedule_at(
+                attempt.commit_time,
+                EventKind.COMMIT,
+                self.source_id,
+                self._on_commit,
+                new_tok,
+                token=new_tok,
+            )
+
+        return len(newly_applied)
 
     def _on_commit(self, token: int) -> None:
         attempt = self.active_attempt
@@ -237,8 +385,14 @@ class OmegaScheduler:
             for rej in commit_res.rejected:
                 if rej.spurious_coarse:
                     n_rejected_spurious += 1
+                    self.collector.conflict_knowledge[ConflictKnowledgeLabel.COARSE_SPURIOUS] += 1
                 else:
                     n_rejected_conflict += 1
+                    m = rej.claim.machine
+                    if int(view.seq[m]) < int(self.cell.seq[m]):
+                        self.collector.conflict_knowledge[ConflictKnowledgeLabel.UNKNOWN_AT_COMMIT] += 1
+                    else:
+                        self.collector.conflict_knowledge[ConflictKnowledgeLabel.KNOWN_NOT_ACTED] += 1
 
             for claim in commit_res.accepted:
                 job_state.unplaced_tasks -= 1
@@ -251,6 +405,19 @@ class OmegaScheduler:
                 )
             if n_accepted > 0:
                 job_state.placed_once = True
+
+            if self.gossip is not None and self.gossip.config.enabled:
+                self.gossip.emit_commit_deltas(
+                    self.scheduler_id,
+                    commit_res.change_notices,
+                    commit_res.state_hints,
+                    now,
+                )
+                self.gossip.record_commit_on_machines(
+                    self.scheduler_id,
+                    {c.machine for c in active_claims},
+                    now,
+                )
 
         n_rejected_total = n_rejected_conflict + n_rejected_spurious
         self.collector.record_completed_attempt(
@@ -275,8 +442,14 @@ class OmegaScheduler:
             staleness_age_max=age_max,
         )
 
-        # Resync regardless of commit outcome (PLAN §7.3).
-        self.sync_view(now)
+        # Resync regardless of commit outcome under per_job sync (PLAN §7.3).
+        sync_periodic = (
+            self.gossip_config is not None
+            and self.gossip_config.enabled
+            and self.gossip_config.sync_mode is SyncMode.PERIODIC
+        )
+        if not sync_periodic:
+            self.sync_view(now)
 
         if job_state.unplaced_tasks == 0:
             rec.fully_scheduled_time = now
@@ -303,4 +476,6 @@ class OmegaScheduler:
 
     def _on_task_end(self, payload: tuple[int, float, float]) -> None:
         machine, cpu, mem = payload
-        self.cell.release(machine, cpu, mem, self.engine.now)
+        notice = self.cell.release(machine, cpu, mem, self.engine.now)
+        if self.gossip is not None and self.gossip.config.enabled:
+            self.gossip.emit_release_delta(self.scheduler_id, notice, self.engine.now)

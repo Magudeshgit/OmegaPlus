@@ -6,9 +6,10 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from omegaplus.core.types import ConflictMode, TxnMode
+from omegaplus.gossip.messages import GossipConfig
 
 _REPO_PROFILES_DIR = Path(__file__).resolve().parents[3] / "configs" / "profiles"
 
@@ -55,6 +56,20 @@ class ArmConfig(BaseModel):
         description="Optional per-arm override for batch scheduler count.",
     )
     gossip_enabled: bool = Field(default=False, description="Enable Phase 2 Gossip layer.")
+    gossip: GossipConfig = Field(default_factory=GossipConfig)
+
+    @model_validator(mode="after")
+    def _validate_omegaplus_occ_scope(self) -> ArmConfig:
+        enabled = self.gossip_enabled or self.gossip.enabled
+        if enabled:
+            if self.conflict_mode is not ConflictMode.FINE or self.txn_mode is not TxnMode.INCREMENTAL:
+                raise ValueError(
+                    "OmegaPlus (gossip enabled) supports fine + incremental only; "
+                    f"got ({self.conflict_mode.value}, {self.txn_mode.value})"
+                )
+            if not self.gossip.enabled:
+                self.gossip = self.gossip.model_copy(update={"enabled": True})
+        return self
 
 
 class ExperimentConfig(BaseModel):

@@ -27,6 +27,7 @@ from omegaplus.core.engine import EventEngine
 from omegaplus.core.rng import RNGManager, describe_rng_scheme
 from omegaplus.core.types import JobKind, OpType
 from omegaplus.experiments.registry import ArmConfig, ExperimentConfig, RunResult
+from omegaplus.gossip.protocol import GossipProtocol
 from omegaplus.metrics.aggregate import aggregate_run_metrics, finalize_outcomes
 from omegaplus.metrics.collectors import MetricsCollector
 from omegaplus.plots.paper import plot_experiment_figures
@@ -220,6 +221,17 @@ def _run_simulation_task(
     else:
         n_batch = arm.n_batch_schedulers if arm.n_batch_schedulers is not None else params["n_batch_schedulers"]
         n_service = cfg.n_service_schedulers
+        n_schedulers = n_batch + n_service
+        gossip_proto = (
+            GossipProtocol(
+                config=arm.gossip,
+                engine=engine,
+                rng_mgr=rng_mgr,
+                n_schedulers=n_schedulers,
+            )
+            if arm.gossip.enabled
+            else None
+        )
         batch_scheds = [
             OmegaScheduler(
                 scheduler_id=i,
@@ -232,6 +244,8 @@ def _run_simulation_task(
                 txn_mode=arm.txn_mode,
                 t_job_by_kind=t_job_map,
                 t_task_by_kind=t_task_map,
+                gossip=gossip_proto,
+                gossip_config=arm.gossip if arm.gossip.enabled else None,
             )
             for i in range(n_batch)
         ]
@@ -247,10 +261,11 @@ def _run_simulation_task(
                 txn_mode=arm.txn_mode,
                 t_job_by_kind=t_job_map,
                 t_task_by_kind=t_task_map,
+                gossip=gossip_proto,
+                gossip_config=arm.gossip if arm.gossip.enabled else None,
             )
             for j in range(n_service)
         ]
-        n_schedulers = n_batch + n_service
 
     jobs = wl.jobs(0.0, total_time, rng_mgr.stream(OpType.WORKLOAD, sub_index=1))
     schedule_job_arrivals(
@@ -293,6 +308,29 @@ def _run_simulation_task(
         n_schedulers=n_schedulers,
         metadata=meta,
     )
+    summary_row["ck_unknown_at_commit"] = collector.conflict_knowledge.get(
+        list(collector.conflict_knowledge.keys())[0], 0
+    )
+    from omegaplus.core.types import ConflictKnowledgeLabel
+
+    summary_row["ck_unknown_at_commit"] = collector.conflict_knowledge[ConflictKnowledgeLabel.UNKNOWN_AT_COMMIT]
+    summary_row["ck_known_not_acted"] = collector.conflict_knowledge[ConflictKnowledgeLabel.KNOWN_NOT_ACTED]
+    summary_row["ck_coarse_spurious"] = collector.conflict_knowledge[ConflictKnowledgeLabel.COARSE_SPURIOUS]
+    summary_row["infeasible_claims_detected"] = collector.infeasible_claims_detected
+    if arm.scheduler_type == "omega" and gossip_proto is not None:
+        summary_row["gossip_messages_sent"] = gossip_proto.messages_sent
+        summary_row["gossip_deltas_sent"] = gossip_proto.deltas_sent
+        summary_row["gossip_deltas_applied"] = gossip_proto.deltas_applied
+        summary_row["gossip_deltas_redundant"] = gossip_proto.deltas_redundant
+        summary_row["gossip_deltas_coalesced"] = gossip_proto.deltas_coalesced
+        summary_row["gossip_auth_syncs"] = gossip_proto.authoritative_syncs
+    else:
+        summary_row["gossip_messages_sent"] = 0
+        summary_row["gossip_deltas_sent"] = 0
+        summary_row["gossip_deltas_applied"] = 0
+        summary_row["gossip_deltas_redundant"] = 0
+        summary_row["gossip_deltas_coalesced"] = 0
+        summary_row["gossip_auth_syncs"] = 0
 
     job_rows: list[dict[str, Any]] = []
     if task.collect_jobs:
