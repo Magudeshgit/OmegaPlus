@@ -1,0 +1,46 @@
+id: P-F3
+title: "Paper Fig. 3 \u2014 Job runtime and inter-arrival CDFs"
+description: Batch (solid) and service (dashed) runtime & inter-arrival CDFs for A,
+  B, C.
+profile:
+  name: demo
+  machines: 1000
+  warmup_seconds: 3600.0
+  measured_seconds: 10800.0
+  bucket_seconds: 900.0
+  seeds: 3
+  sweep_points: 9
+  description: Fast development and viva demo profile (N=1,000, 1h warmup + 3h measured,
+    12 buckets).
+clusters:
+- a
+- b
+- c
+n_batch_schedulers: 1
+n_service_schedulers: 1
+batch_lambda_scale: 1.0
+service_lambda_scale: 1.0
+t_job_batch: 0.1
+t_task_batch: 0.005
+t_job_service: 0.1
+t_task_service: 0.005
+sweep_param: none
+sweep_values:
+- 1.0
+arms:
+- name: workload
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  gossip_enabled: false
+seeds: 1
+base_seed: 42
+n_jobs: 4
+out_dir: results
+per_job: false
+debug: false
+initial_util: 0.6
+workload_only: true
+workload_csv: null
+workload_map: null

@@ -25,3 +25,24 @@
 - **Assumptions added:** None beyond `A01–A26`.
 - **Open issues:** None (awaiting Gate 1b review before M3).
 - **Next step:** M3 — metric buckets, `wasted_work.py` / `aggregate.py`, parallel runner, `manifest.json`, `api.run_experiment`, CLI, static HTML report.
+
+## 2026-12-01 — M3: Metrics, Runner, API, CLI & Reporting (Gate 1c)
+- **Done:** Implemented `wasted_work.py`, `aggregate.py` (median ± MAD, buckets), `configs/profiles/{demo,full}.yaml`, `experiments/{registry,paper,project,runner}.py` (`ProcessPoolExecutor`, `manifest.json`, `progress.json`, `cancel.flag`), `plots/{style,paper,report}.py` (pure PNG 150dpi + PDF + `report/index.html`), `api.py`, and full §12 `cli.py`. Replaced `pandas` CSV I/O with stdlib `csv` + `numpy` (avoiding Windows App Control block on `pandas._libs.tslibs.conversion`).
+- **Tests:** `python -m pytest -v` -> **28 passed in 59.99s** (`test_api.py`, `test_metrics_and_runner.py`, plus all M0–M2 tests).
+- **Gate 1c smoke (`P-F5 --profile demo --seeds 1 --jobs 4`):** `27/27` points completed in `56.80 s` (`results/P-F5/20261201_153830/`), figures + `summary.csv` + `buckets.csv` + `manifest.json` + `report/index.html` generated.
+- **Open issues:** None (awaiting Gate 1c review before M4).
+- **Next step:** M4 — Tier A paper experiments (`P-F2`–`P-F4`, `P-F6`, `P-F8`, `P-F9`, `P-F12`–`P-F14`), `G0b(i)` control, calibration, `PHASE1_REPORT.md` (Gate 2 hard stop).
+
+## 2026-12-02 — M4: Tier A Paper Experiments, Calibration & Gate 2 (Hard Stop)
+- **Done:** Implemented & ran all 10 Tier A experiments (`P-F2`–`P-F4`, `P-F5`, `P-F6`, `P-F8`, `P-F9`, `P-F12`–`P-F14`) + `G0b` control on `demo` (`N=1k`, `1h+3h`, `3` seeds); added pure Tier A plotters (`plots/paper.py`) and no-fit early exit in `transaction.py`; wrote `CALIBRATION.md` and `PHASE1_REPORT.md`.
+- **Tests:** `python -m pytest -v` -> **33 passed** (`test_phase1_gate2.py` determinism/coarse-vs-fine/G0b, `test_tier_a_smoke.py`, plus all M0–M3 tests).
+- **Calibration summary:** `G0b(i)` `conflict_waste=0, reaction_waste=0`; `P-F5/F6` zero HOL blocking; `P-F8` saturation A `~3–4×`, B `~4–5×`, C `~6–8×`; `P-F9` `1→32` `cf` `0→0.82` & `busy` `0.40→0.045`; `P-F14` coarse > fine.
+- **Open issues:** `P-F9` `demo` `10×` (`batch_16/32`) took `~5.6h`; high-conflict Phase 2 runs (`G1`–`G6`) should target `3×–4×` on B or `N_batch >= 4`.
+- **Next step:** **Gate 2 HARD STOP** — awaiting human review before M5 (Gossip layer).
+
+## 2026-12-02 — M5: Gossip Layer & Reaction Policies (Gate 3a)
+- **Done:** Implemented `gossip/{topology,messages,network,policies,protocol}.py` (`GossipConfig`, `Delta`, `Probe`, coalescing `GossipOutbox`, `GossipNetwork`, `no_reaction`/`repair`/`abort_restart` policies, sampled-delta lifecycle, `random_regular`/`ring`/`complete` connected topologies); wired Gossip & conflict-knowledge labels (§9.4) into `OmegaScheduler`, `MetricsCollector`, `ArmConfig` (rejecting `coarse`/`gang`), and `runner.py`.
+- **Tests:** `python -m pytest -v` -> **44 passed in 145.84s** (`test_s3_equivalence.py` 4/4 for disabled/`fanout=0`/`loss=1.0`, `test_gossip_properties.py` 1/1, `test_gossip.py` 6/6 covering flood, SpyCellState, release-path, `StateHint`, probes, hand-computed `no_reaction`/`repair`/`abort_restart`).
+- **Smoke:** Short `G1_smoke` (`N=200`, `4` batch + `1` service, `0.98 s`) ran `omega` vs `omegaplus_repair` (`1,894` gossip msgs).
+- **Open issues:** None (awaiting Gate 3a review before M6).
+- **Next step:** M6 — Must-have project experiments (`G0`, `G0b`, `G1`–`G6`), project plotters, `PHASE2_REPORT.md` (Gate 3b).

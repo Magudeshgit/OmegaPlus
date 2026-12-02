@@ -1,0 +1,78 @@
+id: P-F9
+title: "Paper Fig. 9 \u2014 Multi-scheduler batch scaling (cluster B)"
+description: Sweeps relative batch arrival rate across {1,2,4,8,16,32} batch schedulers.
+profile:
+  name: demo
+  machines: 1000
+  warmup_seconds: 3600.0
+  measured_seconds: 10800.0
+  bucket_seconds: 900.0
+  seeds: 3
+  sweep_points: 9
+  description: Fast development and viva demo profile (N=1,000, 1h warmup + 3h measured,
+    12 buckets).
+clusters:
+- b
+n_batch_schedulers: 1
+n_service_schedulers: 1
+batch_lambda_scale: 1.0
+service_lambda_scale: 1.0
+t_job_batch: 0.1
+t_task_batch: 0.005
+t_job_service: 0.1
+t_task_service: 0.005
+sweep_param: batch_lambda_scale
+sweep_values:
+- 1.0
+- 2.0
+- 4.0
+- 6.0
+- 8.0
+- 10.0
+arms:
+- name: batch_1
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: 1
+  gossip_enabled: false
+- name: batch_2
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: 2
+  gossip_enabled: false
+- name: batch_4
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: 4
+  gossip_enabled: false
+- name: batch_8
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: 8
+  gossip_enabled: false
+- name: batch_16
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: 16
+  gossip_enabled: false
+- name: batch_32
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: 32
+  gossip_enabled: false
+seeds: 3
+base_seed: 42
+n_jobs: 6
+out_dir: results
+per_job: false
+debug: false
+initial_util: 0.6
+workload_only: false
+workload_csv: null
+workload_map: null

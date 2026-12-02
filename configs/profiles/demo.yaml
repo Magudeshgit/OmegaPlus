@@ -1,0 +1,8 @@
+name: demo
+machines: 1000
+warmup_seconds: 3600.0
+measured_seconds: 10800.0
+bucket_seconds: 900.0
+seeds: 3
+sweep_points: 9
+description: "Fast development and viva demo profile (N=1,000, 1h warmup + 3h measured, 12 buckets)."
