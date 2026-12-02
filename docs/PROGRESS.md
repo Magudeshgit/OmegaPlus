@@ -32,3 +32,10 @@
 - **Gate 1c smoke (`P-F5 --profile demo --seeds 1 --jobs 4`):** `27/27` points completed in `56.80 s` (`results/P-F5/20261201_153830/`), figures + `summary.csv` + `buckets.csv` + `manifest.json` + `report/index.html` generated.
 - **Open issues:** None (awaiting Gate 1c review before M4).
 - **Next step:** M4 — Tier A paper experiments (`P-F2`–`P-F4`, `P-F6`, `P-F8`, `P-F9`, `P-F12`–`P-F14`), `G0b(i)` control, calibration, `PHASE1_REPORT.md` (Gate 2 hard stop).
+
+## 2026-12-02 — M4: Tier A Paper Experiments, Calibration & Gate 2 (Hard Stop)
+- **Done:** Implemented & ran all 10 Tier A experiments (`P-F2`–`P-F4`, `P-F5`, `P-F6`, `P-F8`, `P-F9`, `P-F12`–`P-F14`) + `G0b` control on `demo` (`N=1k`, `1h+3h`, `3` seeds); added pure Tier A plotters (`plots/paper.py`) and no-fit early exit in `transaction.py`; wrote `CALIBRATION.md` and `PHASE1_REPORT.md`.
+- **Tests:** `python -m pytest -v` -> **33 passed** (`test_phase1_gate2.py` determinism/coarse-vs-fine/G0b, `test_tier_a_smoke.py`, plus all M0–M3 tests).
+- **Calibration summary:** `G0b(i)` `conflict_waste=0, reaction_waste=0`; `P-F5/F6` zero HOL blocking; `P-F8` saturation A `~3–4×`, B `~4–5×`, C `~6–8×`; `P-F9` `1→32` `cf` `0→0.82` & `busy` `0.40→0.045`; `P-F14` coarse > fine.
+- **Open issues:** `P-F9` `demo` `10×` (`batch_16/32`) took `~5.6h`; high-conflict Phase 2 runs (`G1`–`G6`) should target `3×–4×` on B or `N_batch >= 4`.
+- **Next step:** **Gate 2 HARD STOP** — awaiting human review before M5 (Gossip layer).

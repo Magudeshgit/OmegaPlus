@@ -99,6 +99,12 @@ def randomized_first_fit(
     Returns `(created_claims, unplaced_task_indices)`.
     """
     n_machines = view.n_machines
+    if not tentative.load_cpu and not bool(
+        np.any((view.free_cpu >= task_cpu) & (view.free_mem >= task_mem))
+    ):
+        unplaced = list(task_indices)
+        return [], unplaced
+
     remaining = n_machines
     swaps: dict[int, int] = {}
     created: list[TentativeClaim] = []

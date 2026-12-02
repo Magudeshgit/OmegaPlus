@@ -49,6 +49,11 @@ class ArmConfig(BaseModel):
     )
     conflict_mode: ConflictMode = Field(default=ConflictMode.FINE)
     txn_mode: TxnMode = Field(default=TxnMode.INCREMENTAL)
+    n_batch_schedulers: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional per-arm override for batch scheduler count.",
+    )
     gossip_enabled: bool = Field(default=False, description="Enable Phase 2 Gossip layer.")
 
 
@@ -95,6 +100,10 @@ class ExperimentConfig(BaseModel):
     per_job: bool = Field(default=False, description="Write compressed per-job CSV.")
     debug: bool = Field(default=False, description="Enable full-array debug assertions per op.")
     initial_util: float = Field(default=0.60, ge=0.0, le=0.95)
+    workload_only: bool = Field(
+        default=False,
+        description="If true, generate workload statistics without running scheduler simulation.",
+    )
     workload_csv: str | None = Field(default=None, description="Optional CSV trace override.")
     workload_map: str | None = Field(default=None, description="Column map YAML for CSV trace.")
 

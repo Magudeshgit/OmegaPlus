@@ -102,6 +102,67 @@ def _run_simulation_task(
         cap_cpu = cluster_prof.cpus_per_machine
         cap_mem = cluster_prof.mem_per_machine
 
+    if cfg.workload_only:
+        t0 = time.perf_counter()
+        wl_window = max(total_time, 604800.0)
+        wl_jobs = list(wl.jobs(0.0, wl_window, rng_mgr.stream(OpType.WORKLOAD, sub_index=1)))
+        wall_s = max(time.perf_counter() - t0, 1e-9)
+        bat = [j for j in wl_jobs if j.kind is JobKind.BATCH]
+        srv = [j for j in wl_jobs if j.kind is JobKind.SERVICE]
+        n_tot = max(len(wl_jobs), 1)
+        t_bat = sum(j.n_tasks for j in bat)
+        t_srv = sum(j.n_tasks for j in srv)
+        t_tot = max(t_bat + t_srv, 1)
+        c_bat = sum(j.n_tasks * j.cpu * j.duration for j in bat)
+        c_srv = sum(j.n_tasks * j.cpu * j.duration for j in srv)
+        c_tot = max(c_bat + c_srv, 1e-9)
+        m_bat = sum(j.n_tasks * j.mem * j.duration for j in bat)
+        m_srv = sum(j.n_tasks * j.mem * j.duration for j in srv)
+        m_tot = max(m_bat + m_srv, 1e-9)
+
+        def _quantiles(vals: list[float], qs: list[float]) -> list[float]:
+            if not vals:
+                return [0.0] * len(qs)
+            return [float(x) for x in np.quantile(np.asarray(vals, dtype=np.float64), qs)]
+
+        q_grid = [i / 100.0 for i in range(101)]
+        q_tail = [0.95 + 0.05 * i / 50.0 for i in range(51)]
+        bat_ia = [bat[i].submit_time - bat[i - 1].submit_time for i in range(1, len(bat))]
+        srv_ia = [srv[i].submit_time - srv[i - 1].submit_time for i in range(1, len(srv))]
+        cdf_payload = {
+            "q_grid": q_grid,
+            "q_tail": q_tail,
+            "batch_duration": _quantiles([j.duration for j in bat], q_grid),
+            "service_duration": _quantiles([j.duration for j in srv], q_grid),
+            "batch_interarrival": _quantiles(bat_ia, q_grid),
+            "service_interarrival": _quantiles(srv_ia, q_grid),
+            "batch_tasks": _quantiles([float(j.n_tasks) for j in bat], q_grid),
+            "service_tasks": _quantiles([float(j.n_tasks) for j in srv], q_grid),
+            "batch_tasks_tail": _quantiles([float(j.n_tasks) for j in bat], q_tail),
+            "service_tasks_tail": _quantiles([float(j.n_tasks) for j in srv], q_tail),
+        }
+        summary_row = {
+            "experiment_id": cfg.id,
+            "cluster": task.cluster,
+            "arm": arm.name,
+            "sweep_param": cfg.sweep_param,
+            "sweep_value": task.sweep_value,
+            "seed": task.seed,
+            "machines": n_machines,
+            "wall_seconds": wall_s,
+            "n_jobs": len(wl_jobs),
+            "batch_job_share": len(bat) / n_tot,
+            "service_job_share": len(srv) / n_tot,
+            "batch_task_share": t_bat / t_tot,
+            "service_task_share": t_srv / t_tot,
+            "batch_cpu_sec_share": c_bat / c_tot,
+            "service_cpu_sec_share": c_srv / c_tot,
+            "batch_ram_sec_share": m_bat / m_tot,
+            "service_ram_sec_share": m_srv / m_tot,
+            "cdfs_json": json.dumps(cdf_payload),
+        }
+        return summary_row, [], [], wl_window / wall_s, wl.describe()
+
     cell = CellState(n_machines, cap_cpu, cap_mem, debug=cfg.debug)
     collector = MetricsCollector()
 
@@ -157,7 +218,7 @@ def _run_simulation_task(
         service_scheds = [mono]
         n_schedulers = 1
     else:
-        n_batch = params["n_batch_schedulers"]
+        n_batch = arm.n_batch_schedulers if arm.n_batch_schedulers is not None else params["n_batch_schedulers"]
         n_service = cfg.n_service_schedulers
         batch_scheds = [
             OmegaScheduler(
