@@ -1,0 +1,90 @@
+id: G1_smoke
+title: ''
+description: ''
+profile:
+  name: smoke
+  machines: 200
+  warmup_seconds: 60.0
+  measured_seconds: 180.0
+  bucket_seconds: 60.0
+  seeds: 1
+  sweep_points: 1
+  description: ''
+clusters:
+- b
+n_batch_schedulers: 4
+n_service_schedulers: 1
+batch_lambda_scale: 3.0
+service_lambda_scale: 1.0
+t_job_batch: 0.1
+t_task_batch: 0.005
+t_job_service: 0.1
+t_task_service: 0.005
+sweep_param: t_job_service
+sweep_values:
+- 2.0
+arms:
+- name: omega
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  gossip_enabled: false
+  gossip:
+    enabled: false
+    topology: random_regular
+    k: 3
+    fanout: 2
+    interval: 0.1
+    ttl: 6
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.0
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_alpha: 1.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+- name: omegaplus_repair
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  gossip_enabled: false
+  gossip:
+    enabled: true
+    topology: random_regular
+    k: 3
+    fanout: 2
+    interval: 0.1
+    ttl: 6
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.0
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_alpha: 1.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+seeds: 1
+base_seed: 42
+n_jobs: 1
+out_dir: results
+per_job: false
+debug: false
+initial_util: 0.6
+workload_only: false
+workload_csv: null
+workload_map: null
