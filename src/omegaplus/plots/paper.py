@@ -394,6 +394,17 @@ def plot_experiment_figures(
     cfg = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
     exp_id = str(fig_id or cfg.get("id", "")).upper()
 
+    from omegaplus.plots.project import (
+        plot_g0,
+        plot_g0b,
+        plot_g1,
+        plot_g2,
+        plot_g3,
+        plot_g4,
+        plot_g5,
+        plot_g6,
+    )
+
     dispatch = {
         "P-F2": plot_p_f2,
         "P-F3": plot_p_f3,
@@ -405,6 +416,14 @@ def plot_experiment_figures(
         "P-F12": plot_p_f12,
         "P-F13": plot_p_f13,
         "P-F14": plot_p_f14,
+        "G0": plot_g0,
+        "G0B": plot_g0b,
+        "G1": plot_g1,
+        "G2": plot_g2,
+        "G3": plot_g3,
+        "G4": plot_g4,
+        "G5": plot_g5,
+        "G6": plot_g6,
     }
     fn = dispatch.get(exp_id, plot_p_f5)
     return fn(run_dir, target_dir)

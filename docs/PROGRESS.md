@@ -46,3 +46,11 @@
 - **Smoke:** Short `G1_smoke` (`N=200`, `4` batch + `1` service, `0.98 s`) ran `omega` vs `omegaplus_repair` (`1,894` gossip msgs).
 - **Open issues:** None (awaiting Gate 3a review before M6).
 - **Next step:** M6 — Must-have project experiments (`G0`, `G0b`, `G1`–`G6`), project plotters, `PHASE2_REPORT.md` (Gate 3b).
+
+## 2026-12-03 — M6 (In Progress): Table G Experiments, G0 RCA Remediation & Progress Logging
+- **Setback (`G0` resource exhaustion):** Running `G0` (`20261203_040745`, 3/9 pts) hit severe CPU/memory pressure and crashed VS Code (`-36863`). Root cause (`docs/G0_RESOURCE_RCA.md`): `GossipProtocol._maybe_sample_change` & `record_commit_on_machines` ran unconditionally when Gossip was enabled, scanning all historical `delta_samples` (`O(C * S)`) and duplicating `(scheduler_id, time)` tuples per sample.
+- **Remediation:** Made lifecycle sampling opt-in (`collect_lifecycle_samples=cfg.gossip_samples_csv`, enabled only for `G2`); replaced `target_commits` scan/list with `O(|machines|)` `_machine_commit_counts` + per-sample `commit_count_baseline` in `gossip/protocol.py` & `runner.py`. Verified other G-series (`G1`–`G6`) have no `O(C * S)` scan.
+- **Done:** Implemented `G0`, `G0b`, `G1`–`G6` (`experiments/project.py`), `probe_only` (`G3`), `staleness_cdfs_json` (`G2`), pure project plotters (`plots/project.py`), and throttled terminal progress logging in `experiments/runner.py`.
+- **Tests:** `test_gossip.py` + `test_s3_equivalence.py` + `test_table_g.py` -> **22 passed in 15.88s** (including disabled-lifecycle, enabled-lifecycle, and `_CountingDict` zero-scan scaling test). Full suite `53 passed` prior to throttled-log edit.
+- **Open issues:** User running `G0` acceptance (`results/G0/20261203_040745/config.yaml`) and `G0b`–`G6` on `demo`.
+- **Next step:** Inspect `G0`–`G6` `summary.csv` outputs and write `docs/PHASE2_REPORT.md` (Gate 3b).

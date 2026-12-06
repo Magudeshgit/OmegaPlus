@@ -33,11 +33,16 @@ def generate_html_report(run_dir: Path) -> Path:
         "sweep_value",
         "seed",
         "n_jobs",
+        "n_schedulers",
         "wait_batch_mean",
         "wait_service_mean",
         "scheduler_busyness_median",
         "conflict_fraction",
         "stale_waste_fraction",
+        "probe_t50_mean",
+        "probe_t90_mean",
+        "probe_t100_mean",
+        "probe_delivery_failure_rate",
     )
     avail = set(summary_rows[0].keys()) if summary_rows else set()
     cols = [c for c in desired_cols if c in avail]

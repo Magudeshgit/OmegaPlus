@@ -8,6 +8,7 @@ import hashlib
 import importlib.metadata
 import json
 import logging
+import math
 import os
 import platform
 import subprocess
@@ -25,7 +26,7 @@ import yaml
 from omegaplus.core.cellstate import CellState
 from omegaplus.core.engine import EventEngine
 from omegaplus.core.rng import RNGManager, describe_rng_scheme
-from omegaplus.core.types import JobKind, OpType
+from omegaplus.core.types import EventKind, JobKind, OpType
 from omegaplus.experiments.registry import ArmConfig, ExperimentConfig, RunResult
 from omegaplus.gossip.protocol import GossipProtocol
 from omegaplus.metrics.aggregate import aggregate_run_metrics, finalize_outcomes
@@ -70,22 +71,142 @@ def _apply_sweep(cfg: ExperimentConfig, val: float) -> dict[str, Any]:
         params["batch_lambda_scale"] = float(val)
     elif cfg.sweep_param == "n_batch_schedulers":
         params["n_batch_schedulers"] = max(1, int(round(val)))
+    elif cfg.sweep_param == "n_schedulers":
+        params["n_batch_schedulers"] = max(1, int(round(val)) - cfg.n_service_schedulers)
     return params
+
+
+def _run_probe_task(
+    cfg: ExperimentConfig,
+    arm: ArmConfig,
+    task: _SimulationTask,
+    params: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], float, dict[str, Any]]:
+    """Run G3 measurement-only probe dissemination trials without job workload."""
+    t0 = time.perf_counter()
+    n_batch = arm.n_batch_schedulers if arm.n_batch_schedulers is not None else params["n_batch_schedulers"]
+    n_schedulers = max(2, n_batch + cfg.n_service_schedulers)
+    rng_mgr = RNGManager(task.seed)
+    engine = EventEngine()
+    gossip_cfg = arm.gossip if arm.gossip.enabled else arm.gossip.model_copy(update={"enabled": True})
+    proto = GossipProtocol(
+        config=gossip_cfg,
+        engine=engine,
+        rng_mgr=rng_mgr,
+        n_schedulers=n_schedulers,
+    )
+    n_trials = cfg.probe_trials
+    spacing = 0.05
+    for idx in range(n_trials):
+        origin = idx % n_schedulers
+        engine.schedule_at(
+            idx * spacing,
+            EventKind.GOSSIP_SEND,
+            50_000 + origin,
+            proto.send_probe,
+            origin,
+        )
+    engine.run()
+    wall_s = max(time.perf_counter() - t0, 1e-9)
+
+    t50_vals: list[float] = []
+    t90_vals: list[float] = []
+    t100_vals: list[float] = []
+    not_50 = 0
+    not_90 = 0
+    not_100 = 0
+    all_delays: list[float] = []
+    fracs_final: list[float] = []
+
+    t_grid = [round(0.001 * i, 4) for i in range(0, 101, 2)] + [round(0.12 + 0.02 * i, 4) for i in range(0, 20)]
+    reached_at_t = [0.0] * len(t_grid)
+
+    for pid in range(n_trials):
+        reaches = proto.probe_reaches.get(pid, {})
+        delays = sorted(reaches.values())
+        fracs_final.append(len(delays) / n_schedulers)
+        for d in delays:
+            if d > 0.0:
+                all_delays.append(d)
+
+        # Quantile times by scheduler count.
+        idx50 = max(0, int(math.ceil(0.50 * n_schedulers)) - 1)
+        idx90 = max(0, int(math.ceil(0.90 * n_schedulers)) - 1)
+        idx100 = n_schedulers - 1
+        if len(delays) > idx50:
+            t50_vals.append(delays[idx50])
+        else:
+            not_50 += 1
+        if len(delays) > idx90:
+            t90_vals.append(delays[idx90])
+        else:
+            not_90 += 1
+        if len(delays) > idx100:
+            t100_vals.append(delays[idx100])
+        else:
+            not_100 += 1
+
+        for ti, t_val in enumerate(t_grid):
+            cnt = sum(1 for d in delays if d <= t_val)
+            reached_at_t[ti] += cnt / n_schedulers
+
+    reached_curve = [v / max(n_trials, 1) for v in reached_at_t]
+    q_grid = [i / 100.0 for i in range(101)]
+    delay_cdf = (
+        [float(x) for x in np.quantile(np.asarray(all_delays, dtype=np.float64), q_grid)]
+        if all_delays
+        else [0.0] * len(q_grid)
+    )
+    probe_payload = {
+        "t_grid": t_grid,
+        "reached_curve": reached_curve,
+        "q_grid": q_grid,
+        "delay_cdf": delay_cdf,
+    }
+    summary_row = {
+        "experiment_id": cfg.id,
+        "cluster": task.cluster,
+        "arm": arm.name,
+        "sweep_param": cfg.sweep_param,
+        "sweep_value": task.sweep_value,
+        "seed": task.seed,
+        "machines": cfg.profile.machines,
+        "n_schedulers": n_schedulers,
+        "wall_seconds": wall_s,
+        "probe_trials": n_trials,
+        "probe_t50_mean": float(np.mean(t50_vals)) if t50_vals else float("nan"),
+        "probe_t90_mean": float(np.mean(t90_vals)) if t90_vals else float("nan"),
+        "probe_t100_mean": float(np.mean(t100_vals)) if t100_vals else float("nan"),
+        "probe_not_achieved_50": not_50,
+        "probe_not_achieved_90": not_90,
+        "probe_not_achieved_100": not_100,
+        "probe_mean_fraction_reached": float(np.mean(fracs_final)) if fracs_final else 0.0,
+        "probe_delivery_failure_rate": 1.0 - (float(np.mean(fracs_final)) if fracs_final else 0.0),
+        "probe_messages_per_trial": proto.probe_messages_sent / max(n_trials, 1),
+        "probe_cdfs_json": json.dumps(probe_payload),
+    }
+    return summary_row, [], [], [], (n_trials * spacing) / wall_s, {"mode": "probe_only"}
 
 
 def _run_simulation_task(
     task: _SimulationTask,
-) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], float, dict[str, Any]]:
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], float, dict[str, Any]]:
     """Execute one `(cluster, point, arm, seed)` simulation in a process-safe way."""
     os.environ["OMP_NUM_THREADS"] = "1"
     cfg = ExperimentConfig.model_validate(task.config_dict)
     arm = ArmConfig.model_validate(task.arm_dict)
     params = _apply_sweep(cfg, task.sweep_value)
 
+    if cfg.probe_only:
+        return _run_probe_task(cfg, arm, task, params)
+
     total_time = cfg.profile.warmup_seconds + cfg.profile.measured_seconds
     n_machines = cfg.profile.machines
     rng_mgr = RNGManager(task.seed)
     engine = EventEngine()
+
+    batch_scale = arm.batch_lambda_scale if arm.batch_lambda_scale is not None else params["batch_lambda_scale"]
+    service_scale = arm.service_lambda_scale if arm.service_lambda_scale is not None else cfg.service_lambda_scale
 
     if cfg.workload_csv is not None:
         if cfg.workload_map is None:
@@ -97,8 +218,8 @@ def _run_simulation_task(
         wl = SyntheticWorkload(
             cluster_prof,
             n_machines=n_machines,
-            batch_lambda_scale=params["batch_lambda_scale"],
-            service_lambda_scale=cfg.service_lambda_scale,
+            batch_lambda_scale=batch_scale,
+            service_lambda_scale=service_scale,
         )
         cap_cpu = cluster_prof.cpus_per_machine
         cap_mem = cluster_prof.mem_per_machine
@@ -162,10 +283,10 @@ def _run_simulation_task(
             "service_ram_sec_share": m_srv / m_tot,
             "cdfs_json": json.dumps(cdf_payload),
         }
-        return summary_row, [], [], wl_window / wall_s, wl.describe()
+        return summary_row, [], [], [], wl_window / wall_s, wl.describe()
 
     cell = CellState(n_machines, cap_cpu, cap_mem, debug=cfg.debug)
-    collector = MetricsCollector()
+    collector = MetricsCollector(track_staleness=cfg.track_staleness)
 
     init_tasks = wl.initial_tasks(
         CellCapacity(n_machines, cap_cpu, cap_mem),
@@ -228,6 +349,7 @@ def _run_simulation_task(
                 engine=engine,
                 rng_mgr=rng_mgr,
                 n_schedulers=n_schedulers,
+                collect_lifecycle_samples=cfg.gossip_samples_csv,
             )
             if arm.gossip.enabled
             else None
@@ -317,6 +439,7 @@ def _run_simulation_task(
     summary_row["ck_known_not_acted"] = collector.conflict_knowledge[ConflictKnowledgeLabel.KNOWN_NOT_ACTED]
     summary_row["ck_coarse_spurious"] = collector.conflict_knowledge[ConflictKnowledgeLabel.COARSE_SPURIOUS]
     summary_row["infeasible_claims_detected"] = collector.infeasible_claims_detected
+    gossip_sample_rows: list[dict[str, Any]] = []
     if arm.scheduler_type == "omega" and gossip_proto is not None:
         summary_row["gossip_messages_sent"] = gossip_proto.messages_sent
         summary_row["gossip_deltas_sent"] = gossip_proto.deltas_sent
@@ -324,6 +447,44 @@ def _run_simulation_task(
         summary_row["gossip_deltas_redundant"] = gossip_proto.deltas_redundant
         summary_row["gossip_deltas_coalesced"] = gossip_proto.deltas_coalesced
         summary_row["gossip_auth_syncs"] = gossip_proto.authoritative_syncs
+        summary_row["gossip_virtual_apply_cost"] = gossip_proto.virtual_apply_cost
+
+        first_lats: list[float] = []
+        all_lats: list[float] = []
+        for samp in gossip_proto.delta_samples.values():
+            deliv_lats = [t_del - samp.t_change for _, t_del, _ in samp.deliveries]
+            n_applied = sum(1 for _, _, app in samp.deliveries if app)
+            first_lat = min(deliv_lats) if deliv_lats else float("nan")
+            mean_lat = float(sum(deliv_lats) / len(deliv_lats)) if deliv_lats else float("nan")
+            max_lat = max(deliv_lats) if deliv_lats else float("nan")
+            if deliv_lats:
+                first_lats.append(first_lat)
+                all_lats.extend(deliv_lats)
+            if cfg.gossip_samples_csv:
+                gossip_sample_rows.append(
+                    {
+                        **meta,
+                        "sample_id": samp.sample_id,
+                        "machine": samp.machine,
+                        "seq": samp.seq,
+                        "t_change": samp.t_change,
+                        "t_enqueue": samp.t_enqueue if samp.t_enqueue is not None else "",
+                        "t_first_send": samp.t_first_send if samp.t_first_send is not None else "",
+                        "n_deliveries": len(samp.deliveries),
+                        "n_applied": n_applied,
+                        "first_delivery_latency": first_lat if deliv_lats else "",
+                        "mean_delivery_latency": mean_lat if deliv_lats else "",
+                        "max_delivery_latency": max_lat if deliv_lats else "",
+                        "n_target_commits": gossip_proto.sample_target_commit_count(samp),
+                    }
+                )
+        summary_row["delta_samples_count"] = len(gossip_proto.delta_samples)
+        summary_row["delta_first_delivery_mean"] = (
+            float(sum(first_lats) / len(first_lats)) if first_lats else 0.0
+        )
+        summary_row["delta_delivery_latency_mean"] = (
+            float(sum(all_lats) / len(all_lats)) if all_lats else 0.0
+        )
     else:
         summary_row["gossip_messages_sent"] = 0
         summary_row["gossip_deltas_sent"] = 0
@@ -331,6 +492,10 @@ def _run_simulation_task(
         summary_row["gossip_deltas_redundant"] = 0
         summary_row["gossip_deltas_coalesced"] = 0
         summary_row["gossip_auth_syncs"] = 0
+        summary_row["gossip_virtual_apply_cost"] = 0.0
+        summary_row["delta_samples_count"] = 0
+        summary_row["delta_first_delivery_mean"] = 0.0
+        summary_row["delta_delivery_latency_mean"] = 0.0
 
     job_rows: list[dict[str, Any]] = []
     if task.collect_jobs:
@@ -358,7 +523,7 @@ def _run_simulation_task(
                 }
             )
 
-    return summary_row, bucket_rows, job_rows, total_time / wall_s, wl.describe()
+    return summary_row, bucket_rows, job_rows, gossip_sample_rows, total_time / wall_s, wl.describe()
 
 
 def _git_hash() -> str:
@@ -442,10 +607,50 @@ def run_experiment(
 
     total_points = len(tasks)
     _write_progress(progress_file, state="running", completed=0, total=total_points)
+    logger.info(
+        "[%s] starting %d point(s) (profile=%s, jobs=%d) -> %s",
+        config.id,
+        total_points,
+        config.profile.name,
+        config.n_jobs,
+        run_dir,
+    )
+
+    last_log_t = t_wall_start
+    last_log_done = 0
+    step_interval = max(1, total_points // 10)
+
+    def _maybe_log_progress(done: int, s_row: dict[str, Any]) -> None:
+        nonlocal last_log_t, last_log_done
+        now_wall = time.perf_counter()
+        if (
+            done == 1
+            or done == total_points
+            or (done - last_log_done) >= step_interval
+            or (now_wall - last_log_t) >= 15.0
+        ):
+            pct = 100.0 * done / max(total_points, 1)
+            logger.info(
+                "[%s] %d/%d (%.0f%%) | last=(%s, %s, %s=%g, seed=%s, %.1fs) | elapsed=%.1fs",
+                config.id,
+                done,
+                total_points,
+                pct,
+                s_row.get("cluster", "?"),
+                s_row.get("arm", "?"),
+                s_row.get("sweep_param", "?"),
+                float(s_row.get("sweep_value", 0.0)),
+                s_row.get("seed", "?"),
+                float(s_row.get("wall_seconds", 0.0)),
+                now_wall - t_wall_start,
+            )
+            last_log_t = now_wall
+            last_log_done = done
 
     summary_rows: list[dict[str, Any]] = []
     bucket_rows: list[dict[str, Any]] = []
     job_rows: list[dict[str, Any]] = []
+    gossip_sample_rows: list[dict[str, Any]] = []
     speeds: list[float] = []
     workload_desc: dict[str, Any] = {}
     cancelled = False
@@ -459,15 +664,17 @@ def run_experiment(
                     for pending in futures:
                         pending.cancel()
                     break
-                s_row, b_rows, j_rows, spd, w_desc = fut.result()
+                s_row, b_rows, j_rows, g_rows, spd, w_desc = fut.result()
                 summary_rows.append(s_row)
                 bucket_rows.extend(b_rows)
                 job_rows.extend(j_rows)
+                gossip_sample_rows.extend(g_rows)
                 speeds.append(spd)
                 if not workload_desc:
                     workload_desc = w_desc
                 done = len(summary_rows)
                 _write_progress(progress_file, state="running", completed=done, total=total_points)
+                _maybe_log_progress(done, s_row)
                 if on_progress is not None:
                     on_progress(done, total_points)
     else:
@@ -475,15 +682,17 @@ def run_experiment(
             if cancel_file.exists():
                 cancelled = True
                 break
-            s_row, b_rows, j_rows, spd, w_desc = _run_simulation_task(task)
+            s_row, b_rows, j_rows, g_rows, spd, w_desc = _run_simulation_task(task)
             summary_rows.append(s_row)
             bucket_rows.extend(b_rows)
             job_rows.extend(j_rows)
+            gossip_sample_rows.extend(g_rows)
             speeds.append(spd)
             if not workload_desc:
                 workload_desc = w_desc
             done = len(summary_rows)
             _write_progress(progress_file, state="running", completed=done, total=total_points)
+            _maybe_log_progress(done, s_row)
             if on_progress is not None:
                 on_progress(done, total_points)
 
@@ -504,6 +713,8 @@ def run_experiment(
 
     _write_csv(summary_csv, summary_rows)
     _write_csv(buckets_csv, bucket_rows)
+    if gossip_sample_rows:
+        _write_csv(data_dir / "gossip_samples.csv", gossip_sample_rows)
 
     if config.per_job and job_rows:
         jobs_gz = data_dir / "jobs.csv.gz"

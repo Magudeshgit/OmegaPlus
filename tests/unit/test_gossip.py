@@ -245,3 +245,118 @@ def test_reaction_policies_hand_computed_scenario(policy: ConflictPolicy) -> Non
         assert rec.conflicts == 0
         assert rec.work_reaction == pytest.approx(0.4)  # aborted elapsed busy time at t=0.4
         assert rec.work_productive == pytest.approx(1.5)
+
+
+def test_lifecycle_collection_disabled_creates_no_samples_or_commit_counts() -> None:
+    """When collect_lifecycle_samples=False (default), no samples or commit counts are recorded."""
+    eng = EventEngine()
+    rng = RNGManager(1)
+    cfg = GossipConfig(enabled=True, delta_sample_rate=1)
+    proto = GossipProtocol(config=cfg, engine=eng, rng_mgr=rng, n_schedulers=2)
+    assert proto.collect_lifecycle_samples is False
+
+    for i in range(10):
+        proto.emit_commit_deltas(
+            0,
+            [ChangeNotice(machine=i % 3, seq=i + 1, free_cpu=12.0, free_mem=48.0, time=float(i))],
+            [],
+            now=float(i),
+        )
+        proto.record_commit_on_machines(0, {i % 3}, now=float(i))
+
+    assert len(proto.delta_samples) == 0
+    assert len(proto._machine_commit_counts) == 0
+
+
+def test_lifecycle_collection_enabled_delivery_and_target_commits() -> None:
+    """Enabled lifecycle tracking records deliveries and exact same-commit + later commit counts."""
+    eng = EventEngine()
+    rng = RNGManager(2)
+    cfg = GossipConfig(
+        enabled=True,
+        topology="complete",
+        fanout=1,
+        interval=0.05,
+        delta_sample_rate=1,
+        latency_median=0.01,
+        latency_sigma=0.0,
+    )
+    proto = GossipProtocol(
+        config=cfg,
+        engine=eng,
+        rng_mgr=rng,
+        n_schedulers=2,
+        collect_lifecycle_samples=True,
+    )
+
+    class _DummyRecv:
+        def __init__(self, sid: int) -> None:
+            self.scheduler_id = sid
+
+        def on_gossip_deltas(self, deltas: tuple[Delta, ...], now: float) -> int:
+            for d in deltas:
+                proto.record_sample_delivery(d.sample_id, self.scheduler_id, now, True)
+            return len(deltas)
+
+    proto.register_receiver(_DummyRecv(0))
+    proto.register_receiver(_DummyRecv(1))
+
+    # Sample created during commit at t=0.0 on machine 5, followed by same-commit record.
+    proto.emit_commit_deltas(0, [ChangeNotice(machine=5, seq=1, free_cpu=10.0, free_mem=40.0, time=0.0)], [], now=0.0)
+    proto.record_commit_on_machines(0, {5}, now=0.0)
+    # Later commit on machine 5 and an unrelated machine 6.
+    proto.record_commit_on_machines(1, {5, 6}, now=0.1)
+    eng.run(until=0.2)
+
+    assert len(proto.delta_samples) == 1
+    samp = next(iter(proto.delta_samples.values()))
+    assert samp.machine == 5
+    assert len(samp.deliveries) >= 1
+    assert proto.sample_target_commit_count(samp) == 2
+
+
+def test_record_commit_on_machines_does_not_scan_delta_samples() -> None:
+    """Deterministic operation-count test: commit bookkeeping must not iterate over delta_samples."""
+    eng = EventEngine()
+    rng = RNGManager(3)
+    cfg = GossipConfig(enabled=True, delta_sample_rate=1)
+    proto = GossipProtocol(
+        config=cfg,
+        engine=eng,
+        rng_mgr=rng,
+        n_schedulers=2,
+        collect_lifecycle_samples=True,
+    )
+
+    for m in range(500):
+        proto.emit_commit_deltas(
+            0,
+            [ChangeNotice(machine=m, seq=1, free_cpu=10.0, free_mem=40.0, time=0.0)],
+            [],
+            now=0.0,
+        )
+
+    class _CountingDict(dict):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.scan_calls = 0
+
+        def values(self):  # type: ignore[override]
+            self.scan_calls += 1
+            return super().values()
+
+        def items(self):  # type: ignore[override]
+            self.scan_calls += 1
+            return super().items()
+
+        def __iter__(self):
+            self.scan_calls += 1
+            return super().__iter__()
+
+    counting = _CountingDict(proto.delta_samples)
+    proto.delta_samples = counting
+
+    for c in range(100):
+        proto.record_commit_on_machines(0, {c % 10}, now=float(c))
+
+    assert counting.scan_calls == 0

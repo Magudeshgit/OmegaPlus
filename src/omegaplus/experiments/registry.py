@@ -55,6 +55,16 @@ class ArmConfig(BaseModel):
         ge=1,
         description="Optional per-arm override for batch scheduler count.",
     )
+    batch_lambda_scale: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="Optional per-arm override for batch arrival rate scale.",
+    )
+    service_lambda_scale: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="Optional per-arm override for service arrival rate scale.",
+    )
     gossip_enabled: bool = Field(default=False, description="Enable Phase 2 Gossip layer.")
     gossip: GossipConfig = Field(default_factory=GossipConfig)
 
@@ -98,6 +108,7 @@ class ExperimentConfig(BaseModel):
         "t_job_batch",
         "batch_lambda_scale",
         "n_batch_schedulers",
+        "n_schedulers",
     ] = Field(default="t_job_service", description="Parameter swept across points.")
     sweep_values: list[float] = Field(
         default_factory=lambda: [0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0],
@@ -114,6 +125,23 @@ class ExperimentConfig(BaseModel):
     out_dir: str = Field(default="results", description="Root results directory.")
     per_job: bool = Field(default=False, description="Write compressed per-job CSV.")
     debug: bool = Field(default=False, description="Enable full-array debug assertions per op.")
+    track_staleness: bool = Field(
+        default=False,
+        description="Record commit-time lag and staleness age distributions.",
+    )
+    gossip_samples_csv: bool = Field(
+        default=False,
+        description="Export sampled-delta lifecycle records to data/gossip_samples.csv.",
+    )
+    probe_only: bool = Field(
+        default=False,
+        description="Run G3 probe-dissemination experiment without job workload.",
+    )
+    probe_trials: int = Field(
+        default=200,
+        ge=1,
+        description="Number of probe trials per config point when probe_only=True.",
+    )
     initial_util: float = Field(default=0.60, ge=0.0, le=0.95)
     workload_only: bool = Field(
         default=False,

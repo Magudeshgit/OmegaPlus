@@ -1,0 +1,277 @@
+id: G3
+title: "G3 \u2014 Probe dissemination speed and reach"
+description: Measure fraction reached vs time, T50/T90/T100, propagation-delay CDF,
+  and delivery failure rate.
+profile:
+  name: demo
+  machines: 1000
+  warmup_seconds: 3600.0
+  measured_seconds: 10800.0
+  bucket_seconds: 900.0
+  seeds: 3
+  sweep_points: 9
+  description: Fast development and viva demo profile (N=1,000, 1h warmup + 3h measured,
+    12 buckets).
+clusters:
+- b
+n_batch_schedulers: 1
+n_service_schedulers: 1
+batch_lambda_scale: 1.0
+service_lambda_scale: 1.0
+t_job_batch: 0.1
+t_task_batch: 0.005
+t_job_service: 0.1
+t_task_service: 0.005
+sweep_param: n_schedulers
+sweep_values:
+- 5.0
+- 10.0
+- 20.0
+- 33.0
+arms:
+- name: rr_k3_f1
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  batch_lambda_scale: null
+  service_lambda_scale: null
+  gossip_enabled: true
+  gossip:
+    enabled: true
+    topology: random_regular
+    k: 3
+    fanout: 1
+    interval: 0.1
+    ttl: 6
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.0
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_alpha: 1.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+- name: rr_k3_f2
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  batch_lambda_scale: null
+  service_lambda_scale: null
+  gossip_enabled: true
+  gossip:
+    enabled: true
+    topology: random_regular
+    k: 3
+    fanout: 2
+    interval: 0.1
+    ttl: 6
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.0
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_alpha: 1.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+- name: rr_k3_f3
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  batch_lambda_scale: null
+  service_lambda_scale: null
+  gossip_enabled: true
+  gossip:
+    enabled: true
+    topology: random_regular
+    k: 3
+    fanout: 3
+    interval: 0.1
+    ttl: 6
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.0
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_alpha: 1.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+- name: rr_k4_f2
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  batch_lambda_scale: null
+  service_lambda_scale: null
+  gossip_enabled: true
+  gossip:
+    enabled: true
+    topology: random_regular
+    k: 4
+    fanout: 2
+    interval: 0.1
+    ttl: 6
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.0
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_alpha: 1.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+- name: rr_k6_f3
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  batch_lambda_scale: null
+  service_lambda_scale: null
+  gossip_enabled: true
+  gossip:
+    enabled: true
+    topology: random_regular
+    k: 6
+    fanout: 3
+    interval: 0.1
+    ttl: 6
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.0
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_alpha: 1.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+- name: rr_k3_f2_loss10
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  batch_lambda_scale: null
+  service_lambda_scale: null
+  gossip_enabled: true
+  gossip:
+    enabled: true
+    topology: random_regular
+    k: 3
+    fanout: 2
+    interval: 0.1
+    ttl: 6
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.1
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_alpha: 1.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+- name: rr_k3_f2_loss30
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  batch_lambda_scale: null
+  service_lambda_scale: null
+  gossip_enabled: true
+  gossip:
+    enabled: true
+    topology: random_regular
+    k: 3
+    fanout: 2
+    interval: 0.1
+    ttl: 6
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.3
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_alpha: 1.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+- name: ring_f2
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  batch_lambda_scale: null
+  service_lambda_scale: null
+  gossip_enabled: true
+  gossip:
+    enabled: true
+    topology: ring
+    k: 2
+    fanout: 2
+    interval: 0.1
+    ttl: 16
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.0
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_alpha: 1.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+seeds: 3
+base_seed: 42
+n_jobs: 6
+out_dir: results
+per_job: false
+debug: false
+track_staleness: false
+gossip_samples_csv: false
+probe_only: true
+probe_trials: 200
+initial_util: 0.6
+workload_only: false
+workload_csv: null
+workload_map: null
