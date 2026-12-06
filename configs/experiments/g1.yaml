@@ -1,0 +1,45 @@
+id: G1
+profile:
+  name: demo
+  machines: 1000
+  warmup_seconds: 3600.0
+  measured_seconds: 10800.0
+  bucket_seconds: 900.0
+  seeds: 3
+  sweep_points: 9
+clusters:
+  - b
+n_batch_schedulers: 4
+n_service_schedulers: 1
+batch_lambda_scale: 4.0
+sweep_param: t_job_service
+sweep_values: [0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0]
+arms:
+  - name: omega
+    scheduler_type: omega
+    gossip_enabled: false
+  - name: omegaplus_no_reaction
+    scheduler_type: omega
+    gossip_enabled: true
+    gossip:
+      enabled: true
+      k: 3
+      fanout: 2
+      interval: 0.1
+      ttl: 6
+      conflict_policy: no_reaction
+      gossip_content: commit+release
+  - name: omegaplus
+    scheduler_type: omega
+    gossip_enabled: true
+    gossip:
+      enabled: true
+      k: 3
+      fanout: 2
+      interval: 0.1
+      ttl: 6
+      conflict_policy: repair
+      repair_alpha: 1.0
+      gossip_content: commit+release
+seeds: 3
+n_jobs: 4

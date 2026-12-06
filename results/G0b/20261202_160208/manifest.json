@@ -1,0 +1,187 @@
+{
+  "experiment_id": "G0b",
+  "run_id": "20261202_160208",
+  "git_hash": "eeb6cbe97d0de91cce770b863275a4889ec518d5",
+  "python_version": "3.13.0",
+  "packages": {
+    "numpy": "2.5.5",
+    "pandas": "3.1.2",
+    "pydantic": "2.14.4"
+  },
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "wall_seconds": 22.825146099996346,
+  "sim_sec_per_wall_sec": 10494.343563149989,
+  "rng_scheme": {
+    "generator": "numpy.random.PCG64",
+    "seeding": "numpy.random.SeedSequence",
+    "entropy_tuple": [
+      "master_seed",
+      "op_type_code",
+      "scheduler_key",
+      "job_key",
+      "attempt_no",
+      "sub_index"
+    ],
+    "op_type_codes": {
+      "workload": 0,
+      "place_initial": 1,
+      "place_retry": 2,
+      "place_repair": 3,
+      "gossip_neighbors": 4,
+      "gossip_select": 5,
+      "net_latency": 6,
+      "net_loss": 7,
+      "fault": 8
+    },
+    "id_encoding": "None -> 0; non-negative int x -> x + 1; str -> 1e9 + uint32(blake2b)"
+  },
+  "workload": {
+    "source": "synthetic",
+    "name": "synthetic:B",
+    "cluster_profile": "B",
+    "n_machines": 1000,
+    "reference_machines": 1000,
+    "batch_lambda_scale": 0.05,
+    "service_lambda_scale": 0.05,
+    "profile_spec": {
+      "name": "B",
+      "description": "Large busy cluster (Paper \u00a72.1, Fig. 6c ~0.17 batch busyness, ~6x scheduler saturation).",
+      "reference_machines": 1000,
+      "cpus_per_machine": 16.0,
+      "mem_per_machine": 64.0,
+      "prefill_service_share": 0.72,
+      "batch": {
+        "mean_interarrival": 1.33,
+        "tasks_per_job": {
+          "kind": "pareto",
+          "mean": null,
+          "median": null,
+          "mu": null,
+          "sigma": null,
+          "scale": 8.0,
+          "shape": 1.48,
+          "file": null,
+          "column": 0,
+          "delimiter": null,
+          "value_scale": 1.0,
+          "min_value": 1.0,
+          "max_value": 1200.0
+        },
+        "duration": {
+          "kind": "lognormal",
+          "mean": null,
+          "median": 85.0,
+          "mu": null,
+          "sigma": 1.15,
+          "scale": null,
+          "shape": null,
+          "file": null,
+          "column": 0,
+          "delimiter": null,
+          "value_scale": 1.0,
+          "min_value": 1.0,
+          "max_value": 86400.0
+        },
+        "cpu_per_task": {
+          "kind": "lognormal",
+          "mean": null,
+          "median": 0.7,
+          "mu": null,
+          "sigma": 0.55,
+          "scale": null,
+          "shape": null,
+          "file": null,
+          "column": 0,
+          "delimiter": null,
+          "value_scale": 1.0,
+          "min_value": 0.125,
+          "max_value": 16.0
+        },
+        "mem_per_task": {
+          "kind": "lognormal",
+          "mean": null,
+          "median": 2.8,
+          "mu": null,
+          "sigma": 0.55,
+          "scale": null,
+          "shape": null,
+          "file": null,
+          "column": 0,
+          "delimiter": null,
+          "value_scale": 1.0,
+          "min_value": 0.5,
+          "max_value": 64.0
+        }
+      },
+      "service": {
+        "mean_interarrival": 500.0,
+        "tasks_per_job": {
+          "kind": "lognormal",
+          "mean": null,
+          "median": 6.0,
+          "mu": null,
+          "sigma": 0.7,
+          "scale": null,
+          "shape": null,
+          "file": null,
+          "column": 0,
+          "delimiter": null,
+          "value_scale": 1.0,
+          "min_value": 1.0,
+          "max_value": 200.0
+        },
+        "duration": {
+          "kind": "lognormal",
+          "mean": null,
+          "median": 70000.0,
+          "mu": null,
+          "sigma": 1.55,
+          "scale": null,
+          "shape": null,
+          "file": null,
+          "column": 0,
+          "delimiter": null,
+          "value_scale": 1.0,
+          "min_value": 60.0,
+          "max_value": 2592000.0
+        },
+        "cpu_per_task": {
+          "kind": "lognormal",
+          "mean": null,
+          "median": 1.75,
+          "mu": null,
+          "sigma": 0.5,
+          "scale": null,
+          "shape": null,
+          "file": null,
+          "column": 0,
+          "delimiter": null,
+          "value_scale": 1.0,
+          "min_value": 0.5,
+          "max_value": 16.0
+        },
+        "mem_per_task": {
+          "kind": "lognormal",
+          "mean": null,
+          "median": 7.0,
+          "mu": null,
+          "sigma": 0.5,
+          "scale": null,
+          "shape": null,
+          "file": null,
+          "column": 0,
+          "delimiter": null,
+          "value_scale": 1.0,
+          "min_value": 1.0,
+          "max_value": 64.0
+        }
+      }
+    }
+  },
+  "ledger_hash": "1259dcef5bf792ee",
+  "state": "completed"
+}

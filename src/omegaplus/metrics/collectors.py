@@ -64,10 +64,12 @@ class AttemptRecord:
 class MetricsCollector:
     """Collects per-job records, scheduler busy time, and optional per-attempt records."""
 
-    def __init__(self, *, record_attempts: bool = False) -> None:
+    def __init__(self, *, record_attempts: bool = False, track_staleness: bool = False) -> None:
         self.record_attempts = record_attempts
+        self.track_staleness = track_staleness
         self.jobs: dict[int, JobRecord] = {}
         self.attempts: list[AttemptRecord] = []
+        self.staleness_samples: list[tuple[int, int, float, float]] = []
         self.scheduler_busy_time: dict[int, float] = {}
         self.conflict_knowledge: dict[ConflictKnowledgeLabel, int] = {
             lbl: 0 for lbl in ConflictKnowledgeLabel
@@ -165,6 +167,11 @@ class MetricsCollector:
         self.scheduler_busy_time[scheduler_id] = (
             self.scheduler_busy_time.get(scheduler_id, 0.0) + attempt_total
         )
+
+        if self.track_staleness:
+            self.staleness_samples.append(
+                (version_lag, view_lag, staleness_age_mean, staleness_age_max)
+            )
 
         if self.record_attempts:
             self.attempts.append(

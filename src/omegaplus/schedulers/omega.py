@@ -360,8 +360,8 @@ class OmegaScheduler:
         assert view is not None
 
         active_claims = attempt.tentative.active_claims()
-        if self.collector.record_attempts:
-            target_machines = sorted({c.machine for c in active_claims})
+        if self.collector.record_attempts or self.collector.track_staleness:
+            target_machines = list({c.machine for c in active_claims})
             base_lag, view_lag, age_mean, age_max = self._compute_staleness_stats(
                 target_machines, view, attempt.txn_base, now
             )

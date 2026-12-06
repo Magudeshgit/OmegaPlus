@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from typing import Any
 
@@ -174,4 +175,25 @@ def aggregate_run_metrics(
         "placements_per_task": wb.placements_per_task,
         "all_attempts_total_work": _full_wb.total_work,
     }
+    if collector.staleness_samples:
+        arr = np.asarray(collector.staleness_samples, dtype=np.float64)
+        q_grid = [i / 100.0 for i in range(101)]
+        summary_row["base_lag_mean"] = float(np.mean(arr[:, 0]))
+        summary_row["view_lag_mean"] = float(np.mean(arr[:, 1]))
+        summary_row["staleness_age_mean"] = float(np.mean(arr[:, 2]))
+        summary_row["staleness_age_max"] = float(np.max(arr[:, 3]))
+        summary_row["staleness_cdfs_json"] = json.dumps(
+            {
+                "q_grid": q_grid,
+                "base_lag": [float(x) for x in np.quantile(arr[:, 0], q_grid)],
+                "view_lag": [float(x) for x in np.quantile(arr[:, 1], q_grid)],
+                "staleness_age_mean": [float(x) for x in np.quantile(arr[:, 2], q_grid)],
+            }
+        )
+    else:
+        summary_row["base_lag_mean"] = 0.0
+        summary_row["view_lag_mean"] = 0.0
+        summary_row["staleness_age_mean"] = 0.0
+        summary_row["staleness_age_max"] = 0.0
+        summary_row["staleness_cdfs_json"] = ""
     return summary_row, bucket_rows

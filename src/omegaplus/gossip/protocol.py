@@ -37,7 +37,7 @@ class DeltaLifecycleSample:
     t_enqueue: float | None = None
     t_first_send: float | None = None
     deliveries: list[tuple[int, float, bool]] = field(default_factory=list)
-    target_commits: list[tuple[int, float]] = field(default_factory=list)
+    commit_count_baseline: int = 0
 
 
 class GossipProtocol:
@@ -50,11 +50,13 @@ class GossipProtocol:
         engine: EventEngine,
         rng_mgr: RNGManager,
         n_schedulers: int,
+        collect_lifecycle_samples: bool = False,
     ) -> None:
         self.config = config
         self.engine = engine
         self.rng_mgr = rng_mgr
         self.n_schedulers = n_schedulers
+        self.collect_lifecycle_samples = collect_lifecycle_samples
 
         topo_rng = rng_mgr.stream(OpType.GOSSIP_NEIGHBORS)
         self.adjacency = build_topology(
@@ -75,9 +77,10 @@ class GossipProtocol:
         self.probe_reaches: dict[int, dict[int, float]] = {}
         self.probe_messages_sent: int = 0
 
-        # Sampled-delta lifecycle tracking.
+        # Sampled-delta lifecycle tracking (opt-in; O(1) per machine per commit).
         self._change_seq_counter: int = 0
         self.delta_samples: dict[int, DeltaLifecycleSample] = {}
+        self._machine_commit_counts: dict[int, int] = {}
 
         # Overhead counters (excluding probes).
         self.messages_sent: int = 0
@@ -114,6 +117,8 @@ class GossipProtocol:
         )
 
     def _maybe_sample_change(self, notice: ChangeNotice) -> int | None:
+        if not self.collect_lifecycle_samples:
+            return None
         self._change_seq_counter += 1
         if self._change_seq_counter % self.config.delta_sample_rate != 0:
             return None
@@ -123,6 +128,7 @@ class GossipProtocol:
             machine=notice.machine,
             seq=notice.seq,
             t_change=notice.time,
+            commit_count_baseline=self._machine_commit_counts.get(notice.machine, 0),
         )
         return sid
 
@@ -295,12 +301,15 @@ class GossipProtocol:
             samp.deliveries.append((scheduler_id, now, applied))
 
     def record_commit_on_machines(self, scheduler_id: int, machines: set[int], now: float) -> None:
-        """Annotate sampled deltas whose target machine was committed against."""
-        if not self.delta_samples:
+        """Increment per-machine cumulative commit counts in O(|machines|) when lifecycle tracking is enabled."""
+        if not self.collect_lifecycle_samples or not machines:
             return
-        for samp in self.delta_samples.values():
-            if samp.machine in machines:
-                samp.target_commits.append((scheduler_id, now))
+        for m in machines:
+            self._machine_commit_counts[m] = self._machine_commit_counts.get(m, 0) + 1
+
+    def sample_target_commit_count(self, samp: DeltaLifecycleSample) -> int:
+        """Return number of commits on `samp.machine` from sample creation through end of run."""
+        return max(0, self._machine_commit_counts.get(samp.machine, 0) - samp.commit_count_baseline)
 
     # --- Measurement-only Probe path (PLAN §7.6, §9.3) ---
 
