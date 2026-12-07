@@ -1,0 +1,155 @@
+id: G6_A1_cap
+title: "G6_A1_cap \u2014 Repair cap ablation on omegaplus_slot_a1"
+description: Sweep max_repairs_per_attempt in {0 (unlimited), 16, 32} at t_job(svc)=0.1;
+  reuse omega/baseline and cap=8 rows via --set reuse_from=...
+profile:
+  name: demo
+  machines: 1000
+  warmup_seconds: 3600.0
+  measured_seconds: 10800.0
+  bucket_seconds: 900.0
+  seeds: 3
+  sweep_points: 9
+  description: Fast development and viva demo profile (N=1,000, 1h warmup + 3h measured,
+    12 buckets).
+clusters:
+- b
+n_batch_schedulers: 4
+n_service_schedulers: 1
+batch_lambda_scale: 4.0
+service_lambda_scale: 1.0
+t_job_batch: 0.1
+t_task_batch: 0.005
+t_job_service: 0.1
+t_task_service: 0.005
+sweep_param: t_job_service
+sweep_values:
+- 0.1
+arms:
+- name: omegaplus_slot_a1_cap16
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  batch_lambda_scale: null
+  service_lambda_scale: null
+  only_seeds: null
+  gossip_enabled: true
+  gossip:
+    enabled: true
+    topology: random_regular
+    k: 3
+    fanout: 2
+    interval: 0.1
+    ttl: 6
+    auto_ttl: true
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.0
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_mode: slot_aware
+    repair_overhead: per_attempt
+    repair_alpha: 1.0
+    max_repairs_per_attempt: 16
+    max_extension_factor: 2.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+- name: omegaplus_slot_a1_cap32
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  batch_lambda_scale: null
+  service_lambda_scale: null
+  only_seeds: null
+  gossip_enabled: true
+  gossip:
+    enabled: true
+    topology: random_regular
+    k: 3
+    fanout: 2
+    interval: 0.1
+    ttl: 6
+    auto_ttl: true
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.0
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_mode: slot_aware
+    repair_overhead: per_attempt
+    repair_alpha: 1.0
+    max_repairs_per_attempt: 32
+    max_extension_factor: 2.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+- name: omegaplus_slot_a1_cap0
+  scheduler_type: omega
+  conflict_mode: fine
+  txn_mode: incremental
+  n_batch_schedulers: null
+  batch_lambda_scale: null
+  service_lambda_scale: null
+  only_seeds: null
+  gossip_enabled: true
+  gossip:
+    enabled: true
+    topology: random_regular
+    k: 3
+    fanout: 2
+    interval: 0.1
+    ttl: 6
+    auto_ttl: true
+    latency_median: 0.002
+    latency_sigma: 0.5
+    loss_prob: 0.0
+    max_deltas_per_msg: 200
+    apply_cost_per_delta: 0.0
+    conflict_policy: repair
+    repair_mode: slot_aware
+    repair_overhead: per_attempt
+    repair_alpha: 1.0
+    max_repairs_per_attempt: 0
+    max_extension_factor: 2.0
+    max_aborts_per_job: 20
+    gossip_content: commit+release
+    release_notify_latency: 0.0
+    sync_mode: per_job
+    periodic_sync_interval: 5.0
+    delta_sample_rate: 20
+    disconnect_windows: []
+seeds: 3
+base_seed: 42
+n_jobs: 4
+out_dir: results
+per_job: false
+debug: false
+track_staleness: false
+gossip_samples_csv: false
+record_core_trace: false
+reuse_from: results/G6_A1/20261206_180216
+reuse_arms:
+- omega
+- no_reaction
+- repair_alpha0
+- repair_alpha1
+- omegaplus_slot_a1
+probe_only: false
+probe_trials: 200
+initial_util: 0.6
+workload_only: false
+workload_csv: null
+workload_map: null

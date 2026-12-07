@@ -50,6 +50,12 @@ class ActiveAttempt:
     n_replaced: int = 0
     repair_extra: float = 0.0
     repair_sub_index: int = 0
+    repairs_in_attempt: int = 0
+    repaired_claims: int = 0
+    extension_s: float = 0.0
+    cap_hits_repairs: int = 0
+    cap_hits_extension: int = 0
+    overhead_charged: bool = False
 
 
 class OmegaScheduler:
@@ -307,11 +313,23 @@ class OmegaScheduler:
                 repair_alpha=self.gossip.config.repair_alpha,
                 aborts_so_far=rec.aborts,
                 max_aborts_per_job=self.gossip.config.max_aborts_per_job,
+                now=now,
+                repair_mode=self.gossip.config.repair_mode,
+                repair_overhead=self.gossip.config.repair_overhead,
+                max_repairs_per_attempt=self.gossip.config.max_repairs_per_attempt,
+                max_extension_factor=self.gossip.config.max_extension_factor,
             )
             if outcome.infeasible_count > 0:
                 self.collector.infeasible_claims_detected += outcome.infeasible_count
-            if outcome.extra_commit_delay > 0.0:
+            if outcome.cap_hit_repairs:
+                attempt.cap_hits_repairs += 1
+            if outcome.cap_hit_extension:
+                attempt.cap_hits_extension += 1
+            if outcome.repair_fired:
                 rec.repairs += 1
+                attempt.repairs_in_attempt += 1
+                attempt.repaired_claims += outcome.repaired_placed + outcome.repaired_dropped
+                attempt.extension_s += outcome.extra_commit_delay
                 extra_delay += outcome.extra_commit_delay
             if outcome.aborted:
                 self.engine.cancel_token(attempt.token)
@@ -320,6 +338,11 @@ class OmegaScheduler:
                     job_id=spec.job_id,
                     scheduler_id=self.scheduler_id,
                     elapsed_busy_time=elapsed,
+                    repairs_in_attempt=attempt.repairs_in_attempt,
+                    repaired_claims=attempt.repaired_claims,
+                    attempt_extension_s=attempt.extension_s,
+                    cap_hits_repairs=attempt.cap_hits_repairs,
+                    cap_hits_extension=attempt.cap_hits_extension,
                 )
                 self.busy = False
                 self.active_attempt = None
@@ -351,6 +374,10 @@ class OmegaScheduler:
             return
 
         now = self.engine.now
+        expected_end = attempt.start_time + attempt.t_job + attempt.t_task * attempt.tasks_at_start + attempt.repair_extra
+        assert abs(now - expected_end) <= 1e-9, (
+            f"Commit time {now} != expected {expected_end} (extension mismatch)"
+        )
         self.busy = False
         self.active_attempt = None
         job_state = attempt.job_state
@@ -436,6 +463,11 @@ class OmegaScheduler:
             n_replaced_or_dropped=attempt.n_replaced,
             n_nofit=attempt.n_nofit,
             repair_extra=attempt.repair_extra,
+            repairs_in_attempt=attempt.repairs_in_attempt,
+            repaired_claims=attempt.repaired_claims,
+            attempt_extension_s=attempt.extension_s,
+            cap_hits_repairs=attempt.cap_hits_repairs,
+            cap_hits_extension=attempt.cap_hits_extension,
             version_lag=base_lag,
             view_lag=view_lag,
             staleness_age_mean=age_mean,

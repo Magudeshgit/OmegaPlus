@@ -16,6 +16,8 @@ from omegaplus.core.types import (
     GossipContent,
     JobKind,
     OutcomeLabel,
+    RepairMode,
+    RepairOverhead,
     TxnMode,
 )
 from omegaplus.experiments.registry import ArmConfig
@@ -183,6 +185,8 @@ def test_reaction_policies_hand_computed_scenario(policy: ConflictPolicy) -> Non
         fanout=1,
         interval=0.05,
         conflict_policy=policy,
+        repair_mode=RepairMode.EAGER,
+        repair_overhead=RepairOverhead.PER_EVENT,
         repair_alpha=1.0,
         latency_median=0.001,
         latency_sigma=0.0,

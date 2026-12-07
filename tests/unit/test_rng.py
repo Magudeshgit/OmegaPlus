@@ -50,7 +50,7 @@ def test_distinct_coordinates_yield_distinct_streams() -> None:
 
 
 def test_string_scheduler_ids_and_scheme_description() -> None:
-    """String scheduler IDs map deterministically; scheme metadata covers all 9 OpTypes."""
+    """String scheduler IDs map deterministically; scheme metadata covers all 10 OpTypes."""
     mgr = RNGManager(7)
     s1 = mgr.entropy_tuple(OpType.GOSSIP_NEIGHBORS, scheduler_id="batch-0")
     s2 = mgr.entropy_tuple("gossip_neighbors", scheduler_id="batch-0")
@@ -60,7 +60,7 @@ def test_string_scheduler_ids_and_scheme_description() -> None:
 
     scheme = describe_rng_scheme()
     assert set(scheme["op_type_codes"].keys()) == {op.value for op in OpType}
-    assert len(OP_TYPE_CODES) == 9
+    assert len(OP_TYPE_CODES) == 10
 
 
 def test_rng_validation() -> None:

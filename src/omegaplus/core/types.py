@@ -33,6 +33,7 @@ class OpType(StrEnum):
     NET_LATENCY = "net_latency"
     NET_LOSS = "net_loss"
     FAULT = "fault"
+    GOSSIP_TOPOLOGY = "gossip_topology"
 
 
 class ConflictMode(StrEnum):
@@ -55,6 +56,20 @@ class ConflictPolicy(StrEnum):
     NO_REACTION = "no_reaction"
     REPAIR = "repair"
     ABORT_RESTART = "abort_restart"
+
+
+class RepairMode(StrEnum):
+    """Task-placement timing assumption used by `repair` policy (PLAN A1 WP4)."""
+
+    EAGER = "eager"
+    SLOT_AWARE = "slot_aware"
+
+
+class RepairOverhead(StrEnum):
+    """How `alpha * t_job` overhead is charged when repairs occur (PLAN A1 WP4)."""
+
+    PER_EVENT = "per_event"
+    PER_ATTEMPT = "per_attempt"
 
 
 class GossipContent(StrEnum):
@@ -88,10 +103,11 @@ class AttemptTrigger(StrEnum):
 
 
 class ClaimStatus(StrEnum):
-    """Tentative claim lifecycle state inside a scheduler attempt (PLAN §7.2)."""
+    """Tentative claim lifecycle state inside a scheduler attempt (PLAN §7.2, A1 WP4)."""
 
     ACTIVE = "ACTIVE"
     REPLACED = "REPLACED"
+    RETRACTED = "RETRACTED"
 
 
 class OutcomeLabel(StrEnum):

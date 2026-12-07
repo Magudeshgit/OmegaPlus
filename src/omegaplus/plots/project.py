@@ -63,9 +63,25 @@ def plot_g0(run_dir: Path, out_dir: Path) -> list[Path]:
     ax2.set_ylabel("Total scheduler work [s]")
     ax2.grid(True, axis="y", linestyle=":", alpha=0.4)
 
+    # WP3: annotate trace-hash equivalence & invariants summary.
+    hashes_ok = True
+    by_seed: dict[str, set[str]] = defaultdict(set)
+    for r in rows:
+        h = r.get("core_trace_hash", "")
+        if h:
+            by_seed[r["seed"]].add(h)
+    if by_seed and any(len(hs) > 1 for hs in by_seed.values()):
+        hashes_ok = False
+    inv_ok = all(
+        r.get("invariant_work_identity_ok", "True") == "True"
+        and r.get("invariant_no_overcommit_ok", "True") == "True"
+        for r in rows
+    )
+    status = f"core_trace_hash_equal={hashes_ok} | invariants_ok={inv_ok}"
+
     profile_name = cfg.get("profile", {}).get("name", "custom")
     n_seeds = len(manifest.get("seeds", []))
-    fig.suptitle(f"G0: Non-delivering Gossip Equivalence ({profile_name}, seeds={n_seeds})")
+    fig.suptitle(f"G0: Non-delivering Gossip Equivalence ({profile_name}, seeds={n_seeds})\n{status}", fontsize=10)
     fig.tight_layout()
     return save_figure(fig, out_dir, "g0_equivalence")
 
@@ -88,10 +104,22 @@ def plot_g0b(run_dir: Path, out_dir: Path) -> list[Path]:
         ]
     ):
         vals = [float(np.mean([float(r[col]) for r in rows if r["arm"] == a])) for a in arms]
-        ax.bar(x + (idx - 1.5) * w, vals, width=w, label=label)
+        bars = ax.bar(x + (idx - 1.5) * w, vals, width=w, label=label)
+        for b, val in zip(bars, vals):
+            ax.text(
+                b.get_x() + b.get_width() / 2.0,
+                max(val, 0.0) + 0.01,
+                f"{val:.3g}",
+                ha="center",
+                va="bottom",
+                fontsize=7,
+                rotation=45,
+            )
     ax.set_xticks(x)
     ax.set_xticklabels(arms, fontsize=9)
     ax.set_ylabel("Value (seconds or fraction)")
+    ymax = max([float(r[c]) for r in rows for c in ("work_conflict", "work_reaction", "work_capacity", "stale_waste_fraction") if c in r] + [0.1])
+    ax.set_ylim(0.0, ymax * 1.25)
     ax.legend(fontsize=8)
     ax.grid(True, axis="y", linestyle=":", alpha=0.4)
     profile_name = cfg.get("profile", {}).get("name", "custom")
@@ -129,6 +157,14 @@ def plot_g1(run_dir: Path, out_dir: Path) -> list[Path]:
 
         ax_sw.plot(xs, sw_m, marker="o", ms=4, label=arm)
         ax_sw.fill_between(xs, sw_lo, sw_hi, alpha=0.15)
+        sat_xs = sorted({
+            float(r["sweep_value"])
+            for r in a_rows
+            if r.get("saturated") == "True"
+        })
+        if sat_xs:
+            sat_ys = [sw_m[xs.index(sx)] for sx in sat_xs if sx in xs]
+            ax_sw.scatter(sat_xs, sat_ys, marker="s", s=85, facecolor="none", edgecolor="gray", hatch="///", linewidth=1.5, zorder=7, label=f"{arm} saturated")
         if arm == "omegaplus":
             inc_x = [x for x, y in zip(xs, sw_m) if y > omega_by_x.get(x, 0.0)]
             inc_y = [y for x, y in zip(xs, sw_m) if y > omega_by_x.get(x, 0.0)]
@@ -296,15 +332,19 @@ def plot_g3(run_dir: Path, out_dir: Path) -> list[Path]:
         vals = [
             float(r[col])
             for r in rows
-            if r["arm"] == arm_name and float(r["sweep_value"]) == rep_x
+            if r["arm"] == arm_name and float(r["sweep_value"]) == rep_x and r.get(col) not in (None, "")
         ]
         finite = [v for v in vals if not np.isnan(v)]
         return (float(np.mean(finite)) * 1000.0) if finite else 0.0
 
     t50 = [_safe_nanmean_ms(a, "probe_t50_mean") for a in arms]
     t90 = [_safe_nanmean_ms(a, "probe_t90_mean") for a in arms]
-    ax3.bar(x_idx - 0.18, t50, width=0.35, label="T50 [ms]")
-    ax3.bar(x_idx + 0.18, t90, width=0.35, label="T90 [ms]")
+    dt50 = [_safe_nanmean_ms(a, "delta_t50_mean") for a in arms]
+    dt90 = [_safe_nanmean_ms(a, "delta_t90_mean") for a in arms]
+    ax3.bar(x_idx - 0.27, t50, width=0.18, label="Probe T50 [ms]")
+    ax3.bar(x_idx - 0.09, dt50, width=0.18, hatch="///", alpha=0.8, label="Delta T50 [ms]")
+    ax3.bar(x_idx + 0.09, t90, width=0.18, label="Probe T90 [ms]")
+    ax3.bar(x_idx + 0.27, dt90, width=0.18, hatch="///", alpha=0.8, label="Delta T90 [ms]")
     ax3.set_xticks(x_idx)
     ax3.set_xticklabels(arms, rotation=25, ha="right", fontsize=7)
     ax3.set_ylabel("Time to reach [ms]")
@@ -434,3 +474,28 @@ def plot_g6(run_dir: Path, out_dir: Path) -> list[Path]:
     fig.suptitle(f"G6: Reaction Policy & Cost Sensitivity ({profile_name}, seeds={n_seeds})")
     fig.tight_layout()
     return save_figure(fig, out_dir, "g6_policies")
+
+
+def plot_g7(run_dir: Path, out_dir: Path) -> list[Path]:
+    """Plot G7_A1: Heatmap / grouped comparison over interval x fanout."""
+    rows, cfg, manifest = _load_run_context(run_dir)
+    if not rows:
+        return []
+    arms = list(dict.fromkeys(r["arm"] for r in rows))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.5, 4.2))
+    x = np.arange(len(arms))
+    sw = [float(np.mean([float(r["stale_waste"]) for r in rows if r["arm"] == a])) for a in arms]
+    cf = [float(np.mean([float(r["conflict_fraction"]) for r in rows if r["arm"] == a])) for a in arms]
+    ax1.bar(x, sw, width=0.55, color="#4C72B0")
+    ax1.set_ylabel("Stale-state waste [s]")
+    ax2.bar(x, cf, width=0.55, color="#DD8452")
+    ax2.set_ylabel("Mean conflict fraction")
+    for ax in (ax1, ax2):
+        ax.set_xticks(x)
+        ax.set_xticklabels(arms, rotation=30, ha="right", fontsize=8)
+        ax.grid(True, axis="y", linestyle=":", alpha=0.35)
+    profile_name = cfg.get("profile", {}).get("name", "custom")
+    n_seeds = len(manifest.get("seeds", []))
+    fig.suptitle(f"G7_A1: Interval x Fanout Sensitivity ({profile_name}, seeds={n_seeds})")
+    fig.tight_layout()
+    return save_figure(fig, out_dir, "g7_sensitivity")

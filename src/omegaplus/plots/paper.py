@@ -403,6 +403,7 @@ def plot_experiment_figures(
         plot_g4,
         plot_g5,
         plot_g6,
+        plot_g7,
     )
 
     dispatch = {
@@ -419,11 +420,17 @@ def plot_experiment_figures(
         "G0": plot_g0,
         "G0B": plot_g0b,
         "G1": plot_g1,
+        "G1_A1": plot_g1,
         "G2": plot_g2,
         "G3": plot_g3,
         "G4": plot_g4,
+        "G4_A1": plot_g4,
         "G5": plot_g5,
+        "G5_A1": plot_g5,
         "G6": plot_g6,
+        "G6_A1": plot_g6,
+        "G6_A1_CAP": plot_g6,
+        "G7_A1": plot_g7,
     }
     fn = dispatch.get(exp_id, plot_p_f5)
     return fn(run_dir, target_dir)

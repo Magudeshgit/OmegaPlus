@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
@@ -12,7 +13,9 @@ from omegaplus.core.rng import RNGManager
 from omegaplus.core.types import EventKind, GossipContent, OpType
 from omegaplus.gossip.messages import Delta, GossipConfig, GossipMessage, GossipOutbox, Probe
 from omegaplus.gossip.network import GossipNetwork
-from omegaplus.gossip.topology import build_topology
+from omegaplus.gossip.topology import build_topology, topology_diameter
+
+logger = logging.getLogger("omegaplus")
 
 if TYPE_CHECKING:
     pass
@@ -58,16 +61,41 @@ class GossipProtocol:
         self.n_schedulers = n_schedulers
         self.collect_lifecycle_samples = collect_lifecycle_samples
 
-        topo_rng = rng_mgr.stream(OpType.GOSSIP_NEIGHBORS)
+        topo_rng = rng_mgr.stream(OpType.GOSSIP_TOPOLOGY)
         self.adjacency = build_topology(
             n_schedulers,
             config.topology,
             k=config.k,
             rng=topo_rng,
         )
+        self.topology_diameter: int = topology_diameter(self.adjacency)
+        self.effective_ttl: int = (
+            max(config.ttl, self.topology_diameter) if config.auto_ttl else config.ttl
+        )
+        if n_schedulers > 1 and self.topology_diameter > config.ttl:
+            if config.auto_ttl:
+                logger.info(
+                    "Topology diameter (%d) exceeds configured ttl (%d); raising effective_ttl=%d (n=%d, topology=%s, k=%d)",
+                    self.topology_diameter,
+                    config.ttl,
+                    self.effective_ttl,
+                    n_schedulers,
+                    config.topology,
+                    config.k,
+                )
+            else:
+                logger.warning(
+                    "Topology diameter (%d) exceeds gossip ttl (%d) for n=%d, topology=%s, k=%d",
+                    self.topology_diameter,
+                    config.ttl,
+                    n_schedulers,
+                    config.topology,
+                    config.k,
+                )
         self.network = GossipNetwork(config, rng_mgr)
         self._receivers: dict[int, GossipReceiver] = {}
         self._outboxes: dict[int, GossipOutbox] = {i: GossipOutbox() for i in range(n_schedulers)}
+        self._probe_outboxes: dict[int, list[Probe]] = {i: [] for i in range(n_schedulers)}
         self._send_pending: dict[int, bool] = {i: False for i in range(n_schedulers)}
         self._send_seq: dict[int, int] = {i: 0 for i in range(n_schedulers)}
 
@@ -104,7 +132,9 @@ class GossipProtocol:
         return max(now, step * interval)
 
     def _schedule_send_if_needed(self, scheduler_id: int, now: float) -> None:
-        if self._outboxes[scheduler_id].is_empty or self._send_pending[scheduler_id]:
+        if (
+            self._outboxes[scheduler_id].is_empty and not self._probe_outboxes[scheduler_id]
+        ) or self._send_pending[scheduler_id]:
             return
         self._send_pending[scheduler_id] = True
         target_t = self._next_send_time(now)
@@ -227,38 +257,54 @@ class GossipProtocol:
         now = self.engine.now
         self._send_pending[scheduler_id] = False
         outbox = self._outboxes[scheduler_id]
-        if outbox.is_empty:
+        probe_outbox = self._probe_outboxes[scheduler_id]
+        if outbox.is_empty and not probe_outbox:
             return
 
-        # Explicit no-delivery mode (PLAN §7.6): discard outbox, no messages, no further sends.
+        # Explicit no-delivery mode (PLAN §7.6): discard outboxes, no messages, no further sends.
         if self.config.fanout == 0:
             outbox.clear()
+            probe_outbox.clear()
             return
 
-        deltas = outbox.pop_batch(self.config.max_deltas_per_msg)
+        deltas = outbox.pop_batch(self.config.max_deltas_per_msg) if not outbox.is_empty else ()
         for d in deltas:
             if d.sample_id is not None:
                 samp = self.delta_samples.get(d.sample_id)
                 if samp is not None and samp.t_first_send is None:
                     samp.t_first_send = now
+        probes = tuple(probe_outbox)
+        probe_outbox.clear()
 
         peers = self._pick_peers(scheduler_id)
         if peers:
-            msg = GossipMessage(sender=scheduler_id, deltas=deltas)
+            msg = GossipMessage(sender=scheduler_id, deltas=deltas) if deltas else None
             for peer in peers:
-                self.messages_sent += 1
-                self.deltas_sent += len(deltas)
+                if msg is not None:
+                    self.messages_sent += 1
+                    self.deltas_sent += len(deltas)
+                if probes:
+                    self.probe_messages_sent += 1
                 delay = self.network.sample_delivery_delay(scheduler_id, peer, now)
                 if delay is not None:
-                    self.engine.schedule(
-                        delay,
-                        EventKind.GOSSIP_DELIVER,
-                        20_000 + scheduler_id,
-                        self._on_deliver,
-                        (peer, msg),
-                    )
+                    if msg is not None:
+                        self.engine.schedule(
+                            delay,
+                            EventKind.GOSSIP_DELIVER,
+                            20_000 + scheduler_id,
+                            self._on_deliver,
+                            (peer, msg),
+                        )
+                    if probes:
+                        self.engine.schedule(
+                            delay,
+                            EventKind.GOSSIP_DELIVER,
+                            20_000 + scheduler_id,
+                            self._on_probe_deliver,
+                            (peer, probes),
+                        )
 
-        if not outbox.is_empty:
+        if not outbox.is_empty or probe_outbox:
             self._schedule_send_if_needed(scheduler_id, now)
 
     def _on_deliver(self, payload: tuple[int, GossipMessage]) -> None:
@@ -281,7 +327,7 @@ class GossipProtocol:
         outbox = self._outboxes[receiver_id]
         added = False
         for d in deltas:
-            if d.hops < self.config.ttl:
+            if d.hops < self.effective_ttl:
                 if outbox.add(d.forwarded()):
                     added = True
         if added:
@@ -311,47 +357,41 @@ class GossipProtocol:
         """Return number of commits on `samp.machine` from sample creation through end of run."""
         return max(0, self._machine_commit_counts.get(samp.machine, 0) - samp.commit_count_baseline)
 
-    # --- Measurement-only Probe path (PLAN §7.6, §9.3) ---
+    # --- Measurement-only Probe path (PLAN §7.6, §9.3, A1 WP2) ---
 
     def send_probe(self, origin_scheduler: int) -> int:
-        """Launch a measurement probe from `origin_scheduler` (never touches any view)."""
+        """Launch a measurement probe via the interval-paced outbox (never touches any view)."""
         now = self.engine.now
         probe_id = self._next_probe_id
         self._next_probe_id += 1
         self.probe_reaches[probe_id] = {origin_scheduler: 0.0}
         self._probe_seen[origin_scheduler].add(probe_id)
-        probe = Probe(probe_id=probe_id, origin=origin_scheduler, hops=0, created_at=now)
-        self._forward_probe(origin_scheduler, probe, now)
+        if self.effective_ttl > 0 and self.config.fanout > 0:
+            probe = Probe(probe_id=probe_id, origin=origin_scheduler, hops=0, created_at=now)
+            self._probe_outboxes[origin_scheduler].append(probe)
+            self._schedule_send_if_needed(origin_scheduler, now)
         return probe_id
 
-    def _forward_probe(self, sender: int, probe: Probe, now: float) -> None:
-        if probe.hops >= self.config.ttl or self.config.fanout <= 0:
-            return
-        peers = self._pick_peers(sender)
-        nxt = Probe(
-            probe_id=probe.probe_id,
-            origin=probe.origin,
-            hops=probe.hops + 1,
-            created_at=probe.created_at,
-        )
-        for peer in peers:
-            self.probe_messages_sent += 1
-            delay = self.network.sample_delivery_delay(sender, peer, now)
-            if delay is not None:
-                self.engine.schedule(
-                    delay,
-                    EventKind.GOSSIP_DELIVER,
-                    20_000 + sender,
-                    self._on_probe_deliver,
-                    (peer, nxt),
-                )
-
-    def _on_probe_deliver(self, payload: tuple[int, Probe]) -> None:
-        receiver_id, probe = payload
+    def _on_probe_deliver(self, payload: tuple[int, tuple[Probe, ...]]) -> None:
+        receiver_id, probes = payload
         now = self.engine.now
         seen = self._probe_seen[receiver_id]
-        if probe.probe_id in seen:
-            return
-        seen.add(probe.probe_id)
-        self.probe_reaches[probe.probe_id][receiver_id] = now - probe.created_at
-        self._forward_probe(receiver_id, probe, now)
+        outbox = self._probe_outboxes[receiver_id]
+        added = False
+        for probe in probes:
+            if probe.probe_id in seen:
+                continue
+            seen.add(probe.probe_id)
+            self.probe_reaches[probe.probe_id][receiver_id] = now - probe.created_at
+            if probe.hops + 1 < self.effective_ttl and self.config.fanout > 0:
+                outbox.append(
+                    Probe(
+                        probe_id=probe.probe_id,
+                        origin=probe.origin,
+                        hops=probe.hops + 1,
+                        created_at=probe.created_at,
+                    )
+                )
+                added = True
+        if added:
+            self._schedule_send_if_needed(receiver_id, now)

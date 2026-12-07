@@ -54,3 +54,23 @@
 - **Tests:** `test_gossip.py` + `test_s3_equivalence.py` + `test_table_g.py` -> **22 passed in 15.88s** (including disabled-lifecycle, enabled-lifecycle, and `_CountingDict` zero-scan scaling test). Full suite `53 passed` prior to throttled-log edit.
 - **Open issues:** User running `G0` acceptance (`results/G0/20261203_040745/config.yaml`) and `G0b`–`G6` on `demo`.
 - **Next step:** Inspect `G0`–`G6` `summary.csv` outputs and write `docs/PHASE2_REPORT.md` (Gate 3b).
+
+## 2026-12-06 — A1 Implementation (WP0–WP4 Code, Experiments & Scripts Complete)
+- **Done:** Froze golden fixture (`tests/golden/a1_baseline.json` + `test_a1_golden.py`); implemented WP0 counters + 3 `scripts/diag/` scripts; WP1 connected topology (`gossip_topology` RNG, pairing + ring+matching fallback, `topology_diameter`); WP2 interval-paced probes + G3 delta cross-check + expanded `G3`; WP3 censored waits, saturation flags, `stale_seconds_per_job`/`stale_fraction_excl_capacity`, `G0` `core_trace_hash` & invariants, `G0b` bar labels; WP4 `slot_aware` + `per_attempt` repair & caps (`test_repair_slot.py`); registered `G6_A1`/`G1_A1`/`G4_A1`/`G5_A1`/`G7_A1`, `--set reuse_from`, `scripts/extract_slice.py`, and `docs/RUN_COMMANDS_A1.md`.
+- **Assumptions added:** `A27`–`A33` in `docs/ASSUMPTIONS.md`.
+- **Tests:** Full suite `.venv\Scripts\python.exe -m pytest -q` -> **107 passed** (exit code 0), including `test_a1_golden.py` (3/3), `test_topology_wp1.py` (35/35), `test_repair_slot.py` (8/8), `test_table_g.py` (14/14).
+- **Open issues:** Human to execute Stage A (`diag_*.py`) and Stage B (`G0`, `G0b`, `G6_A1`) per `docs/RUN_COMMANDS_A1.md`.
+- **Next step:** Run Stage A & Stage B commands, send outputs for diagnosis verdict & Gate 4 review.
+
+## 2026-12-07 — A1 Follow-up: Cap Split, Quantiles, G6_A1_cap, Saturation & Auto-TTL
+- **Done:** Split `repair_cap_hits` into `cap_hits_repairs` and `cap_hits_extension` (`policies.py`, `omega.py`, `collectors.py`, `aggregate.py`); added `repairs_per_attempt_p50/p90/p99` over repaired attempts to `summary.csv` & `scripts/extract_slice.py`; registered `G6_A1_cap` (`max_repairs_per_attempt` ∈ `{0,16,32}` + `reuse_from`); updated `saturated_batch` (`not_started/arrivals > 0.01` only); added `auto_ttl=True` (`effective_ttl = max(ttl, topology_diameter)` in `protocol.py`, `summary.csv`, `manifest.json`, with `auto_ttl=False` preserved for `G3` `ttl=3` ablation).
+- **Docs:** Updated `ASSUMPTIONS.md` (`A29`, `A31`, `A32`), `RUN_COMMANDS_A1.md` (added `G6_A1_cap`).
+- **Tests:** Targeted suite (`-p no:hypothesispytest`, 67 tests across `test_a1_golden.py`, `test_topology_wp1.py`, `test_gossip.py`, `test_metrics_and_runner.py`, `test_s3_equivalence.py`, `test_table_g.py`) -> **67 passed in 41.68s**, plus all 8 checks in `test_repair_slot.py` passed directly (`hypothesis._native` DLL blocked by Windows App Control for pytest plugin).
+- **Next step:** Human runs `G6_A1_cap` + Stage B/C/D per `RUN_COMMANDS_A1.md`.
+
+
+## 2026-12-07 - A1 Prompt Audit
+- Verified WP0-WP5 requested code/docs, including G6_A1_cap, cap counters/quantiles, class-specific saturation, auto-TTL manifest fields, reuse support, G0 trace/invariant output, golden fixture, and slice extraction.
+- Three --tiny diagnostics completed successfully (<2 s each); focused suite passed 67 tests. test_repair_slot.py collection is blocked here because App Control denies Hypothesis native DLL; see prior WP4 test note.
+- Stage A commands now explicitly use --tiny; full diagnostic output remains in DIAG_A1.md. No experiment or benchmark was run in this audit.
+- Next: human runs saved-profile commands in RUN_COMMANDS_A1.md; Gate 4 awaits Stage B results and review.

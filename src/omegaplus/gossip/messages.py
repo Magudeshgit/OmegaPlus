@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from omegaplus.core.types import ConflictPolicy, GossipContent, SyncMode
+from omegaplus.core.types import ConflictPolicy, GossipContent, RepairMode, RepairOverhead, SyncMode
 
 
 class GossipConfig(BaseModel):
@@ -18,14 +18,36 @@ class GossipConfig(BaseModel):
     k: int = Field(default=3, ge=1, description="Degree for random_regular topology.")
     fanout: int = Field(default=2, ge=0, description="Peers per send (0 = no-delivery mode).")
     interval: float = Field(default=0.1, gt=0.0, description="Gossip send interval (s).")
-    ttl: int = Field(default=6, ge=0, description="Maximum hop count for delta forwarding.")
+    ttl: int = Field(default=6, ge=0, description="Configured minimum hop count for delta forwarding.")
+    auto_ttl: bool = Field(
+        default=True,
+        description="When True, effective_ttl = max(ttl, topology_diameter).",
+    )
     latency_median: float = Field(default=0.002, ge=0.0, description="Median network latency (s).")
     latency_sigma: float = Field(default=0.5, ge=0.0, description="Lognormal latency sigma.")
     loss_prob: float = Field(default=0.0, ge=0.0, le=1.0, description="Bernoulli drop probability.")
     max_deltas_per_msg: int = Field(default=200, ge=1, description="Max deltas per gossip message.")
     apply_cost_per_delta: float = Field(default=0.0, ge=0.0, description="Virtual apply cost (s).")
     conflict_policy: ConflictPolicy = Field(default=ConflictPolicy.REPAIR)
+    repair_mode: RepairMode = Field(
+        default=RepairMode.SLOT_AWARE,
+        description="Task timing model for repair (`eager` or `slot_aware`).",
+    )
+    repair_overhead: RepairOverhead = Field(
+        default=RepairOverhead.PER_ATTEMPT,
+        description="Overhead charge cadence (`per_event` or `per_attempt`).",
+    )
     repair_alpha: float = Field(default=1.0, ge=0.0, description="Per-job overhead multiplier for repair.")
+    max_repairs_per_attempt: int = Field(
+        default=8,
+        ge=0,
+        description="Cap on paid repair events per attempt (0 = unlimited).",
+    )
+    max_extension_factor: float = Field(
+        default=2.0,
+        ge=0.0,
+        description="Cap on repair extension as multiple of base decision time (0 = unlimited).",
+    )
     max_aborts_per_job: int = Field(default=20, ge=1, description="Abort cap before falling back.")
     gossip_content: GossipContent = Field(default=GossipContent.COMMIT_AND_RELEASE)
     release_notify_latency: float = Field(default=0.0, ge=0.0)

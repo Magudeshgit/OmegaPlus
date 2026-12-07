@@ -78,9 +78,19 @@ def aggregate_run_metrics(
             if j.first_attempt_time is not None
         ]
 
+    def _wait_times_censored(subset: list[JobRecord]) -> list[float]:
+        return [
+            max(0.0, (j.first_attempt_time - j.submit_time) if j.first_attempt_time is not None else (t_end - j.submit_time))
+            for j in subset
+        ]
+
     waits_all = _wait_times(measured_jobs)
-    waits_batch = _wait_times([j for j in measured_jobs if j.kind is JobKind.BATCH])
-    waits_service = _wait_times([j for j in measured_jobs if j.kind is JobKind.SERVICE])
+    batch_measured = [j for j in measured_jobs if j.kind is JobKind.BATCH]
+    service_measured = [j for j in measured_jobs if j.kind is JobKind.SERVICE]
+    waits_batch = _wait_times(batch_measured)
+    waits_service = _wait_times(service_measured)
+    waits_batch_censored = _wait_times_censored(batch_measured)
+    waits_service_censored = _wait_times_censored(service_measured)
 
     fully_sched = [
         j
@@ -98,6 +108,29 @@ def aggregate_run_metrics(
     abandoned = sum(1 for j in measured_jobs if j.outcome is OutcomeLabel.ABANDONED)
     unplaced = sum(1 for j in measured_jobs if j.outcome is OutcomeLabel.UNPLACED)
     partial = sum(1 for j in measured_jobs if j.outcome is OutcomeLabel.PARTIALLY_PLACED)
+    not_started_batch = sum(
+        1 for j in measured_jobs if j.kind is JobKind.BATCH and j.first_attempt_time is None
+    )
+    not_started_service = sum(
+        1 for j in measured_jobs if j.kind is JobKind.SERVICE and j.first_attempt_time is None
+    )
+    repair_events = sum(j.repairs for j in measured_jobs)
+    attempts_with_repair = sum(j.attempts_with_repair for j in measured_jobs)
+    repairs_per_attempt_max = max((j.repairs_per_attempt_max for j in measured_jobs), default=0)
+    repaired_claims_sum = sum(j.repaired_claims_total for j in measured_jobs)
+    claims_per_repair_event_mean = (
+        repaired_claims_sum / repair_events if repair_events > 0 else 0.0
+    )
+    attempt_extension_total_s = sum(j.attempt_extension_total_s for j in measured_jobs)
+    attempt_extension_max_s = max((j.attempt_extension_max_s for j in measured_jobs), default=0.0)
+    cap_hits_repairs = sum(j.cap_hits_repairs for j in measured_jobs)
+    cap_hits_extension = sum(j.cap_hits_extension for j in measured_jobs)
+    repair_cap_hits = cap_hits_repairs + cap_hits_extension
+    rep_per_att_vals = [
+        float(cnt)
+        for sub_t, cnt in collector.repairs_per_attempt_samples
+        if warmup_seconds <= sub_t < t_end
+    ]
 
     # Bucketed metrics over [warmup_seconds, t_end).
     n_buckets = max(1, int(math.ceil(measured_seconds / bucket_seconds)))
@@ -152,9 +185,17 @@ def aggregate_run_metrics(
         "wait_mean": _safe_mean(waits_all),
         "wait_p90": _safe_percentile(waits_all, 90.0),
         "wait_batch_mean": _safe_mean(waits_batch),
+        "wait_batch_mean_censored": _safe_mean(waits_batch_censored),
         "wait_batch_p90": _safe_percentile(waits_batch, 90.0),
+        "wait_batch_n": len(waits_batch),
         "wait_service_mean": _safe_mean(waits_service),
+        "wait_service_mean_censored": _safe_mean(waits_service_censored),
         "wait_service_p90": _safe_percentile(waits_service, 90.0),
+        "wait_service_n": len(waits_service),
+        "jobs_arrived_batch": len(batch_measured),
+        "jobs_arrived_service": len(service_measured),
+        "jobs_not_started_batch": not_started_batch,
+        "jobs_not_started_service": not_started_service,
         "time_to_fully_scheduled_mean": _safe_mean(ttfs),
         "scheduler_busyness_median": med_busy,
         "scheduler_busyness_mad": mad(bucket_busyness),
@@ -169,10 +210,28 @@ def aggregate_run_metrics(
         "total_work": wb.total_work,
         "stale_waste": wb.stale_waste,
         "stale_waste_fraction": wb.stale_waste_fraction,
+        "stale_seconds_per_job": wb.stale_waste / len(measured_jobs) if measured_jobs else 0.0,
+        "stale_fraction_excl_capacity": (
+            wb.stale_waste / (wb.productive + wb.stale_waste)
+            if (wb.productive + wb.stale_waste) > 0.0
+            else 0.0
+        ),
         "attempts_per_job": wb.attempts_per_job,
         "aborts_per_job": wb.aborts_per_job,
         "repairs_per_job": wb.repairs_per_job,
         "placements_per_task": wb.placements_per_task,
+        "repair_events": repair_events,
+        "attempts_with_repair": attempts_with_repair,
+        "repairs_per_attempt_p50": _safe_percentile(rep_per_att_vals, 50.0),
+        "repairs_per_attempt_p90": _safe_percentile(rep_per_att_vals, 90.0),
+        "repairs_per_attempt_p99": _safe_percentile(rep_per_att_vals, 99.0),
+        "repairs_per_attempt_max": repairs_per_attempt_max,
+        "claims_per_repair_event_mean": claims_per_repair_event_mean,
+        "attempt_extension_total_s": attempt_extension_total_s,
+        "attempt_extension_max_s": attempt_extension_max_s,
+        "cap_hits_repairs": cap_hits_repairs,
+        "cap_hits_extension": cap_hits_extension,
+        "repair_cap_hits": repair_cap_hits,
         "all_attempts_total_work": _full_wb.total_work,
     }
     if collector.staleness_samples:

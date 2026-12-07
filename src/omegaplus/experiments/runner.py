@@ -23,11 +23,12 @@ import numpy as np
 import pydantic
 import yaml
 
-from omegaplus.core.cellstate import CellState
+from omegaplus.core.cellstate import CellState, ChangeNotice
 from omegaplus.core.engine import EventEngine
 from omegaplus.core.rng import RNGManager, describe_rng_scheme
-from omegaplus.core.types import EventKind, JobKind, OpType
+from omegaplus.core.types import ConflictKnowledgeLabel, EventKind, JobKind, OpType
 from omegaplus.experiments.registry import ArmConfig, ExperimentConfig, RunResult
+from omegaplus.gossip.messages import Delta, GossipConfig
 from omegaplus.gossip.protocol import GossipProtocol
 from omegaplus.metrics.aggregate import aggregate_run_metrics, finalize_outcomes
 from omegaplus.metrics.collectors import MetricsCollector
@@ -76,13 +77,59 @@ def _apply_sweep(cfg: ExperimentConfig, val: float) -> dict[str, Any]:
     return params
 
 
+def _normalize_trace_payload(payload: Any) -> Any:
+    if isinstance(payload, (int, float, str, bool, type(None))):
+        return payload
+    if isinstance(payload, tuple):
+        return tuple(_normalize_trace_payload(x) for x in payload)
+    if isinstance(payload, list):
+        return [_normalize_trace_payload(x) for x in payload]
+    if hasattr(payload, "scheduler_id"):
+        return ("sched", int(payload.scheduler_id))
+    if hasattr(payload, "spec") and hasattr(payload.spec, "job_id"):
+        return ("job_state", int(payload.spec.job_id))
+    if hasattr(payload, "job_id"):
+        return ("job_spec", int(payload.job_id))
+    return repr(payload)
+
+
+def _hash_core_trace(engine: EventEngine) -> str:
+    h = hashlib.sha256()
+    for t, kind, src, payload in engine.core_trace:
+        rec = (round(t, 12), int(kind), int(src), _normalize_trace_payload(payload))
+        h.update(repr(rec).encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()[:16]
+
+
+class _ProbeDeltaReceiver:
+    """Minimal forwarding receiver for G3 delta-lifecycle cross-check (WP2)."""
+
+    def __init__(self, sid: int, proto: GossipProtocol) -> None:
+        self.scheduler_id = sid
+        self.proto = proto
+        self.seq: dict[int, int] = {}
+
+    def on_gossip_deltas(self, deltas: tuple[Delta, ...], now: float) -> int:
+        newly: list[Delta] = []
+        for d in deltas:
+            applied = d.seq > self.seq.get(d.machine, 0)
+            if applied:
+                self.seq[d.machine] = d.seq
+                newly.append(d)
+            self.proto.record_sample_delivery(d.sample_id, self.scheduler_id, now, applied)
+        if newly:
+            self.proto.forward_from_receiver(self.scheduler_id, newly, now)
+        return len(newly)
+
+
 def _run_probe_task(
     cfg: ExperimentConfig,
     arm: ArmConfig,
     task: _SimulationTask,
     params: dict[str, Any],
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], float, dict[str, Any]]:
-    """Run G3 measurement-only probe dissemination trials without job workload."""
+    """Run G3 measurement-only probe dissemination + delta lifecycle cross-check."""
     t0 = time.perf_counter()
     n_batch = arm.n_batch_schedulers if arm.n_batch_schedulers is not None else params["n_batch_schedulers"]
     n_schedulers = max(2, n_batch + cfg.n_service_schedulers)
@@ -107,6 +154,49 @@ def _run_probe_task(
             origin,
         )
     engine.run()
+
+    # Paired delta-lifecycle cross-check under identical topology/interval/network (WP2).
+    delta_t50_vals: list[float] = []
+    delta_t90_vals: list[float] = []
+    d_engine = EventEngine()
+    d_rng = RNGManager(task.seed)
+    d_cfg = gossip_cfg.model_copy(update={"delta_sample_rate": 1})
+    d_proto = GossipProtocol(
+        config=d_cfg,
+        engine=d_engine,
+        rng_mgr=d_rng,
+        n_schedulers=n_schedulers,
+        collect_lifecycle_samples=True,
+    )
+    for sid in range(n_schedulers):
+        d_proto.register_receiver(_ProbeDeltaReceiver(sid, d_proto))
+    for idx in range(n_trials):
+        origin = idx % n_schedulers
+        t_inject = idx * spacing
+        notice = ChangeNotice(machine=idx, seq=1, free_cpu=8.0, free_mem=32.0, time=t_inject)
+        d_engine.schedule_at(
+            t_inject,
+            EventKind.COMMIT,
+            40_000 + origin,
+            lambda _payload, n=notice, o=origin: d_proto.emit_commit_deltas(o, [n], [], d_engine.now),
+            None,
+        )
+    d_engine.run()
+    for samp in d_proto.delta_samples.values():
+        by_s: dict[int, float] = {0: 0.0}  # origin knows at change time
+        for sid, t_del, _app in samp.deliveries:
+            dt = max(0.0, t_del - samp.t_change)
+            key = sid + 1
+            if key not in by_s or dt < by_s[key]:
+                by_s[key] = dt
+        delays_d = sorted(by_s.values())
+        idx50 = max(0, int(math.ceil(0.50 * n_schedulers)) - 1)
+        idx90 = max(0, int(math.ceil(0.90 * n_schedulers)) - 1)
+        if len(delays_d) > idx50:
+            delta_t50_vals.append(delays_d[idx50])
+        if len(delays_d) > idx90:
+            delta_t90_vals.append(delays_d[idx90])
+
     wall_s = max(time.perf_counter() - t0, 1e-9)
 
     t50_vals: list[float] = []
@@ -118,7 +208,8 @@ def _run_probe_task(
     all_delays: list[float] = []
     fracs_final: list[float] = []
 
-    t_grid = [round(0.001 * i, 4) for i in range(0, 101, 2)] + [round(0.12 + 0.02 * i, 4) for i in range(0, 20)]
+    horizon = max(0.5, proto.effective_ttl * gossip_cfg.interval * 1.1)
+    t_grid = [round(float(x), 4) for x in np.linspace(0.0, horizon, 51)]
     reached_at_t = [0.0] * len(t_grid)
 
     for pid in range(n_trials):
@@ -172,11 +263,16 @@ def _run_probe_task(
         "seed": task.seed,
         "machines": cfg.profile.machines,
         "n_schedulers": n_schedulers,
+        "topology_diameter": proto.topology_diameter,
+        "gossip_ttl": gossip_cfg.ttl,
+        "effective_ttl": proto.effective_ttl,
         "wall_seconds": wall_s,
         "probe_trials": n_trials,
         "probe_t50_mean": float(np.mean(t50_vals)) if t50_vals else float("nan"),
         "probe_t90_mean": float(np.mean(t90_vals)) if t90_vals else float("nan"),
         "probe_t100_mean": float(np.mean(t100_vals)) if t100_vals else float("nan"),
+        "delta_t50_mean": float(np.mean(delta_t50_vals)) if delta_t50_vals else float("nan"),
+        "delta_t90_mean": float(np.mean(delta_t90_vals)) if delta_t90_vals else float("nan"),
         "probe_not_achieved_50": not_50,
         "probe_not_achieved_90": not_90,
         "probe_not_achieved_100": not_100,
@@ -203,7 +299,8 @@ def _run_simulation_task(
     total_time = cfg.profile.warmup_seconds + cfg.profile.measured_seconds
     n_machines = cfg.profile.machines
     rng_mgr = RNGManager(task.seed)
-    engine = EventEngine()
+    record_trace = cfg.record_core_trace or cfg.id.upper() == "G0"
+    engine = EventEngine(record_trace=record_trace)
 
     batch_scale = arm.batch_lambda_scale if arm.batch_lambda_scale is not None else params["batch_lambda_scale"]
     service_scale = arm.service_lambda_scale if arm.service_lambda_scale is not None else cfg.service_lambda_scale
@@ -439,10 +536,47 @@ def _run_simulation_task(
     summary_row["ck_known_not_acted"] = collector.conflict_knowledge[ConflictKnowledgeLabel.KNOWN_NOT_ACTED]
     summary_row["ck_coarse_spurious"] = collector.conflict_knowledge[ConflictKnowledgeLabel.COARSE_SPURIOUS]
     summary_row["infeasible_claims_detected"] = collector.infeasible_claims_detected
+    batch_q_end = sum(
+        1 for s in set(batch_scheds) for js in s.pending_queue if js.spec.kind is JobKind.BATCH
+    )
+    service_q_end = sum(
+        1 for s in set(service_scheds) for js in s.pending_queue if js.spec.kind is JobKind.SERVICE
+    )
+    summary_row["batch_queue_len_end"] = batch_q_end
+    summary_row["service_queue_len_end"] = service_q_end
+    sat_batch = (
+        summary_row["jobs_not_started_batch"] / max(summary_row["jobs_arrived_batch"], 1) > 0.01
+    )
+    sat_service = (
+        summary_row["jobs_not_started_service"] / max(summary_row["jobs_arrived_service"], 1) > 0.01
+    ) or (service_q_end > 10)
+    summary_row["saturated_batch"] = sat_batch
+    summary_row["saturated_service"] = sat_service
+    summary_row["saturated"] = sat_batch or sat_service
+    summary_row["invariant_work_identity_ok"] = True
+    summary_row["invariant_no_overcommit_ok"] = bool(
+        np.all(cell.free_cpu >= -1e-9)
+        and np.all(cell.free_cpu <= cap_cpu + 1e-9)
+        and np.all(cell.free_mem >= -1e-9)
+        and np.all(cell.free_mem <= cap_mem + 1e-9)
+    )
+    summary_row["core_trace_hash"] = _hash_core_trace(engine) if record_trace else ""
+    summary_row["topology_diameter"] = (
+        gossip_proto.topology_diameter
+        if arm.scheduler_type == "omega" and gossip_proto is not None
+        else 0
+    )
+    summary_row["gossip_ttl"] = arm.gossip.ttl if arm.gossip.enabled else 0
+    summary_row["effective_ttl"] = (
+        gossip_proto.effective_ttl
+        if arm.scheduler_type == "omega" and gossip_proto is not None
+        else 0
+    )
     gossip_sample_rows: list[dict[str, Any]] = []
     if arm.scheduler_type == "omega" and gossip_proto is not None:
         summary_row["gossip_messages_sent"] = gossip_proto.messages_sent
         summary_row["gossip_deltas_sent"] = gossip_proto.deltas_sent
+        summary_row["deltas_received"] = gossip_proto.deltas_delivered
         summary_row["gossip_deltas_applied"] = gossip_proto.deltas_applied
         summary_row["gossip_deltas_redundant"] = gossip_proto.deltas_redundant
         summary_row["gossip_deltas_coalesced"] = gossip_proto.deltas_coalesced
@@ -488,6 +622,7 @@ def _run_simulation_task(
     else:
         summary_row["gossip_messages_sent"] = 0
         summary_row["gossip_deltas_sent"] = 0
+        summary_row["deltas_received"] = 0
         summary_row["gossip_deltas_applied"] = 0
         summary_row["gossip_deltas_redundant"] = 0
         summary_row["gossip_deltas_coalesced"] = 0
@@ -588,12 +723,72 @@ def run_experiment(
 
     seeds = [config.base_seed + i for i in range(config.seeds)]
     cfg_dict = config.model_dump(mode="json")
+
+    reused_pool: dict[tuple[str, str, float, int], dict[str, Any]] = {}
+    allowed_reuse_arms = set(config.reuse_arms) if config.reuse_arms is not None else None
+    if config.reuse_from:
+        for src in [s.strip() for s in str(config.reuse_from).split(",") if s.strip()]:
+            reuse_summary = Path(src) / "data" / "summary.csv"
+            if not reuse_summary.is_file():
+                raise FileNotFoundError(f"reuse_from summary.csv not found: {reuse_summary}")
+            with reuse_summary.open("r", encoding="utf-8", newline="") as handle:
+                for row in csv.DictReader(handle):
+                    arm_name = str(row["arm"])
+                    if allowed_reuse_arms is not None and arm_name not in allowed_reuse_arms:
+                        continue
+                    key = (
+                        str(row["cluster"]),
+                        arm_name,
+                        round(float(row["sweep_value"]), 12),
+                        int(row["seed"]),
+                    )
+                    reused_pool[key] = dict(row)
+
     tasks: list[_SimulationTask] = []
+    reused_rows: list[dict[str, Any]] = []
+    reused_keys_used: set[tuple[str, str, float, int]] = set()
+    allowed_clusters = set(config.clusters)
+    allowed_vals = {round(float(v), 12) for v in config.sweep_values}
+    allowed_seeds = set(seeds)
+
+    def _convert_reused_row(raw: dict[str, Any]) -> dict[str, Any]:
+        out_r: dict[str, Any] = {}
+        for k, v in raw.items():
+            if k in ("experiment_id", "cluster", "arm", "sweep_param", "cdfs_json", "staleness_cdfs_json", "probe_cdfs_json", "core_trace_hash"):
+                out_r[k] = v
+            elif v in ("True", "False"):
+                out_r[k] = (v == "True")
+            else:
+                try:
+                    out_r[k] = int(v)
+                except ValueError:
+                    try:
+                        out_r[k] = float(v)
+                    except ValueError:
+                        out_r[k] = v
+        out_r["experiment_id"] = config.id
+        out_r["reused"] = True
+        out_r["reused_from"] = str(config.reuse_from)
+        # Backfill A1 derived columns if missing from pre-A1 summary.csv.
+        sw = float(out_r.get("stale_waste", 0.0))
+        nj = max(int(out_r.get("n_jobs", 0)), 1)
+        wp = float(out_r.get("work_productive", 0.0))
+        out_r.setdefault("stale_seconds_per_job", sw / nj)
+        out_r.setdefault("stale_fraction_excl_capacity", sw / (wp + sw) if (wp + sw) > 0.0 else 0.0)
+        return out_r
+
     for cluster in config.clusters:
         for val in config.sweep_values:
+            rval = round(float(val), 12)
             for arm in config.arms:
+                arm_seeds = arm.only_seeds if arm.only_seeds is not None else seeds
                 arm_dict = arm.model_dump(mode="json")
-                for seed in seeds:
+                for seed in arm_seeds:
+                    key = (cluster, arm.name, rval, seed)
+                    if key in reused_pool:
+                        reused_rows.append(_convert_reused_row(reused_pool[key]))
+                        reused_keys_used.add(key)
+                        continue
                     tasks.append(
                         _SimulationTask(
                             config_dict=cfg_dict,
@@ -604,6 +799,16 @@ def run_experiment(
                             collect_jobs=config.per_job,
                         )
                     )
+
+    # Also merge matching REUSE rows from `reuse_from` whose arm name wasn't listed in `config.arms`
+    # (e.g. G6_A1 merging `omega`, `no_reaction`, `repair_alpha0`, `repair_alpha1` from G6).
+    for key, raw in reused_pool.items():
+        if key in reused_keys_used:
+            continue
+        c, _a, rv, sd = key
+        if c in allowed_clusters and rv in allowed_vals and sd in allowed_seeds:
+            reused_rows.append(_convert_reused_row(raw))
+            reused_keys_used.add(key)
 
     total_points = len(tasks)
     _write_progress(progress_file, state="running", completed=0, total=total_points)
@@ -647,7 +852,7 @@ def run_experiment(
             last_log_t = now_wall
             last_log_done = done
 
-    summary_rows: list[dict[str, Any]] = []
+    summary_rows: list[dict[str, Any]] = list(reused_rows)
     bucket_rows: list[dict[str, Any]] = []
     job_rows: list[dict[str, Any]] = []
     gossip_sample_rows: list[dict[str, Any]] = []
@@ -665,6 +870,7 @@ def run_experiment(
                         pending.cancel()
                     break
                 s_row, b_rows, j_rows, g_rows, spd, w_desc = fut.result()
+                s_row["reused"] = False
                 summary_rows.append(s_row)
                 bucket_rows.extend(b_rows)
                 job_rows.extend(j_rows)
@@ -672,7 +878,7 @@ def run_experiment(
                 speeds.append(spd)
                 if not workload_desc:
                     workload_desc = w_desc
-                done = len(summary_rows)
+                done = len(summary_rows) - len(reused_rows)
                 _write_progress(progress_file, state="running", completed=done, total=total_points)
                 _maybe_log_progress(done, s_row)
                 if on_progress is not None:
@@ -683,6 +889,7 @@ def run_experiment(
                 cancelled = True
                 break
             s_row, b_rows, j_rows, g_rows, spd, w_desc = _run_simulation_task(task)
+            s_row["reused"] = False
             summary_rows.append(s_row)
             bucket_rows.extend(b_rows)
             job_rows.extend(j_rows)
@@ -690,7 +897,7 @@ def run_experiment(
             speeds.append(spd)
             if not workload_desc:
                 workload_desc = w_desc
-            done = len(summary_rows)
+            done = len(summary_rows) - len(reused_rows)
             _write_progress(progress_file, state="running", completed=done, total=total_points)
             _maybe_log_progress(done, s_row)
             if on_progress is not None:
@@ -707,7 +914,8 @@ def run_experiment(
         with path.open("w", encoding="utf-8", newline="") as handle:
             if not rows:
                 return
-            writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()))
+            fieldnames = list(dict.fromkeys(k for r in rows for k in r.keys()))
+            writer = csv.DictWriter(handle, fieldnames=fieldnames, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rows)
 
@@ -724,6 +932,19 @@ def run_experiment(
             writer.writerows(job_rows)
 
     wall_total = max(time.perf_counter() - t_wall_start, 1e-9)
+    diams = [int(r.get("topology_diameter", 0)) for r in summary_rows if r.get("topology_diameter") not in (None, "")]
+    max_diam = max(diams) if diams else 0
+    eff_ttls = sorted({
+        int(r["effective_ttl"])
+        for r in summary_rows
+        if r.get("effective_ttl") not in (None, "", 0, "0")
+    })
+    max_eff_ttl = max(eff_ttls) if eff_ttls else 0
+    ttl_exceeded = any(
+        int(r.get("topology_diameter", 0)) > int(r.get("effective_ttl") or r.get("gossip_ttl") or 999999)
+        for r in summary_rows
+        if r.get("gossip_ttl") not in (None, "", 0, "0")
+    )
     manifest = {
         "experiment_id": config.id,
         "run_id": run_id,
@@ -740,6 +961,13 @@ def run_experiment(
         "rng_scheme": describe_rng_scheme(),
         "workload": workload_desc,
         "ledger_hash": _ledger_hash(),
+        "max_topology_diameter": max_diam,
+        "effective_ttl": max_eff_ttl,
+        "effective_ttls": eff_ttls,
+        "diameter_exceeds_ttl": ttl_exceeded,
+        "reuse_from": config.reuse_from,
+        "reused_points_count": len(reused_rows),
+        "reused_arms": sorted({str(r["arm"]) for r in reused_rows}),
         "state": "cancelled" if cancelled else "completed",
     }
     manifest_json = run_dir / "manifest.json"

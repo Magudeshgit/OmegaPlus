@@ -65,6 +65,10 @@ class ArmConfig(BaseModel):
         gt=0.0,
         description="Optional per-arm override for service arrival rate scale.",
     )
+    only_seeds: list[int] | None = Field(
+        default=None,
+        description="Optional explicit seed subset for this arm (e.g. [42] for canary).",
+    )
     gossip_enabled: bool = Field(default=False, description="Enable Phase 2 Gossip layer.")
     gossip: GossipConfig = Field(default_factory=GossipConfig)
 
@@ -132,6 +136,18 @@ class ExperimentConfig(BaseModel):
     gossip_samples_csv: bool = Field(
         default=False,
         description="Export sampled-delta lifecycle records to data/gossip_samples.csv.",
+    )
+    record_core_trace: bool = Field(
+        default=False,
+        description="Record non-Gossip core event trace hash and invariant summary (G0).",
+    )
+    reuse_from: str | None = Field(
+        default=None,
+        description="Optional earlier run_dir to reuse deterministic unchanged arm/point rows from.",
+    )
+    reuse_arms: list[str] | None = Field(
+        default=None,
+        description="Optional whitelist of arm names eligible for reuse_from (None = all matching arms).",
     )
     probe_only: bool = Field(
         default=False,

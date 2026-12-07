@@ -23,6 +23,11 @@ class TentativeClaim:
     mem: float
     base_seq: int
     status: ClaimStatus = ClaimStatus.ACTIVE
+    slot_idx: int = -1
+
+    def __post_init__(self) -> None:
+        if self.slot_idx < 0:
+            self.slot_idx = self.task_idx
 
 
 @dataclass(slots=True)
@@ -42,11 +47,7 @@ class TentativeAllocation:
         self.load_cpu[m] = self.load_cpu.get(m, 0.0) + claim.cpu
         self.load_mem[m] = self.load_mem.get(m, 0.0) + claim.mem
 
-    def replace_claim(self, claim: TentativeClaim) -> None:
-        """Transition an ACTIVE claim to REPLACED and remove its load."""
-        if claim.status is not ClaimStatus.ACTIVE:
-            raise ValueError(f"Only ACTIVE claims can be replaced, got {claim.status}")
-        claim.status = ClaimStatus.REPLACED
+    def _remove_load(self, claim: TentativeClaim) -> None:
         m = claim.machine
         new_cpu = self.load_cpu.get(m, 0.0) - claim.cpu
         new_mem = self.load_mem.get(m, 0.0) - claim.mem
@@ -56,6 +57,20 @@ class TentativeAllocation:
         else:
             self.load_cpu[m] = max(0.0, new_cpu)
             self.load_mem[m] = max(0.0, new_mem)
+
+    def replace_claim(self, claim: TentativeClaim) -> None:
+        """Transition an ACTIVE claim to REPLACED and remove its load."""
+        if claim.status is not ClaimStatus.ACTIVE:
+            raise ValueError(f"Only ACTIVE claims can be replaced, got {claim.status}")
+        claim.status = ClaimStatus.REPLACED
+        self._remove_load(claim)
+
+    def retract_claim(self, claim: TentativeClaim) -> None:
+        """Transition an ACTIVE unplaced-slot claim to RETRACTED and remove its load."""
+        if claim.status is not ClaimStatus.ACTIVE:
+            raise ValueError(f"Only ACTIVE claims can be retracted, got {claim.status}")
+        claim.status = ClaimStatus.RETRACTED
+        self._remove_load(claim)
 
     def active_claims(self) -> list[TentativeClaim]:
         """Return ACTIVE claims in placement order (committed at transaction end)."""
@@ -89,6 +104,7 @@ def randomized_first_fit(
     task_mem: float,
     txn_base_seq: np.ndarray,
     rng: np.random.Generator,
+    slot_indices: dict[int, int] | None = None,
 ) -> tuple[list[TentativeClaim], list[int]]:
     """Place tasks onto `view` using sparse Fisher-Yates randomized first-fit.
 
@@ -124,6 +140,7 @@ def randomized_first_fit(
                     cpu=task_cpu,
                     mem=task_mem,
                     base_seq=int(txn_base_seq[machine]),
+                    slot_idx=slot_indices[task_idx] if slot_indices is not None else task_idx,
                 )
                 tentative.add_claim(claim)
                 created.append(claim)

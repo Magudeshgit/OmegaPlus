@@ -22,6 +22,13 @@ class JobRecord:
     conflicts: int = 0
     aborts: int = 0
     repairs: int = 0
+    attempts_with_repair: int = 0
+    repairs_per_attempt_max: int = 0
+    repaired_claims_total: int = 0
+    attempt_extension_total_s: float = 0.0
+    attempt_extension_max_s: float = 0.0
+    cap_hits_repairs: int = 0
+    cap_hits_extension: int = 0
     work_productive: float = 0.0
     work_conflict: float = 0.0
     work_conflict_spurious: float = 0.0
@@ -29,6 +36,11 @@ class JobRecord:
     work_capacity: float = 0.0
     outcome: OutcomeLabel = OutcomeLabel.UNPLACED
     _productive_t_job_assigned: bool = field(default=False, repr=False)
+
+    @property
+    def repair_cap_hits(self) -> int:
+        """Total repair cap hits across count and extension caps."""
+        return self.cap_hits_repairs + self.cap_hits_extension
 
     @property
     def total_work(self) -> float:
@@ -70,6 +82,7 @@ class MetricsCollector:
         self.jobs: dict[int, JobRecord] = {}
         self.attempts: list[AttemptRecord] = []
         self.staleness_samples: list[tuple[int, int, float, float]] = []
+        self.repairs_per_attempt_samples: list[tuple[float, int]] = []
         self.scheduler_busy_time: dict[int, float] = {}
         self.conflict_knowledge: dict[ConflictKnowledgeLabel, int] = {
             lbl: 0 for lbl in ConflictKnowledgeLabel
@@ -116,6 +129,11 @@ class MetricsCollector:
         n_replaced_or_dropped: int,
         n_nofit: int,
         repair_extra: float = 0.0,
+        repairs_in_attempt: int = 0,
+        repaired_claims: int = 0,
+        attempt_extension_s: float = 0.0,
+        cap_hits_repairs: int = 0,
+        cap_hits_extension: int = 0,
         version_lag: int = 0,
         view_lag: int = 0,
         staleness_age_mean: float = 0.0,
@@ -158,6 +176,15 @@ class MetricsCollector:
         rec.work_reaction += d_reaction
         rec.work_capacity += d_capacity
 
+        self._record_repair_stats(
+            rec,
+            repairs_in_attempt=repairs_in_attempt,
+            repaired_claims=repaired_claims,
+            attempt_extension_s=attempt_extension_s,
+            cap_hits_repairs=cap_hits_repairs,
+            cap_hits_extension=cap_hits_extension,
+        )
+
         attempt_total = d_productive + d_conflict + d_spurious + d_reaction + d_capacity
         expected_total = t_job + float(tasks_attempted) * t_task + repair_extra
         assert abs(attempt_total - expected_total) <= 1e-9, (
@@ -192,17 +219,52 @@ class MetricsCollector:
                 )
             )
 
+    def _record_repair_stats(
+        self,
+        rec: JobRecord,
+        *,
+        repairs_in_attempt: int,
+        repaired_claims: int,
+        attempt_extension_s: float,
+        cap_hits_repairs: int,
+        cap_hits_extension: int,
+    ) -> None:
+        if repairs_in_attempt > 0:
+            rec.attempts_with_repair += 1
+            if repairs_in_attempt > rec.repairs_per_attempt_max:
+                rec.repairs_per_attempt_max = repairs_in_attempt
+            self.repairs_per_attempt_samples.append((rec.submit_time, repairs_in_attempt))
+        rec.repaired_claims_total += repaired_claims
+        rec.attempt_extension_total_s += attempt_extension_s
+        if attempt_extension_s > rec.attempt_extension_max_s:
+            rec.attempt_extension_max_s = attempt_extension_s
+        rec.cap_hits_repairs += cap_hits_repairs
+        rec.cap_hits_extension += cap_hits_extension
+
     def record_aborted_attempt(
         self,
         *,
         job_id: int,
         scheduler_id: int,
         elapsed_busy_time: float,
+        repairs_in_attempt: int = 0,
+        repaired_claims: int = 0,
+        attempt_extension_s: float = 0.0,
+        cap_hits_repairs: int = 0,
+        cap_hits_extension: int = 0,
     ) -> None:
         """Assign an aborted attempt's entire elapsed busy time to `reaction_waste`."""
         rec = self.jobs[job_id]
         rec.attempts += 1
         rec.aborts += 1
+        self._record_repair_stats(
+            rec,
+            repairs_in_attempt=repairs_in_attempt,
+            repaired_claims=repaired_claims,
+            attempt_extension_s=attempt_extension_s,
+            cap_hits_repairs=cap_hits_repairs,
+            cap_hits_extension=cap_hits_extension,
+        )
         rec.work_reaction += elapsed_busy_time
         self.scheduler_busy_time[scheduler_id] = (
             self.scheduler_busy_time.get(scheduler_id, 0.0) + elapsed_busy_time
